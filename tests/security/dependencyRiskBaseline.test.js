@@ -43,7 +43,11 @@ test('El informe automático identifica riesgos existentes sin presentarlos como
   const result = spawnSync(process.execPath, ['scripts/checkDependencyRisks.cjs'], { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /multer@2\.4\.0/);
-  assert.match(result.stdout, /React Router 6\.x/);
+  const front = JSON.parse(read('package-lock.json'));
+  const core = front.packages['node_modules/react-router']?.version || '';
+  if (core.startsWith('6.')) assert.match(result.stdout, /React Router 6\.x/);
+  else assert.doesNotMatch(result.stdout, /CVE-2026-53669 abierta/);
+
   assert.match(result.stdout, /xlsx-js-style 1\.2\.0/);
 });
 

@@ -1,3 +1,4 @@
+import { useLanguage } from '../../i18n/LanguageContext.jsx';
 import { translateCurrent } from '../../i18n/translations.js';
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
@@ -30,6 +31,7 @@ const validTabs = new Set([...baseTabs, adminTab].map((tab) => tab.id));
 
 export default function AgendaWorkspace({ initialTab = 'hoy' }) {
     const { token, user } = useAuthContext();
+    const { t } = useLanguage();
     const isAdmin = String(user?.role || '').trim().toLowerCase() === 'admin';
     const visibleTabs = useMemo(() => isAdmin ? [...baseTabs, adminTab] : baseTabs, [isAdmin]);
     const [searchParams, setSearchParams] = useSearchParams();
@@ -37,6 +39,7 @@ export default function AgendaWorkspace({ initialTab = 'hoy' }) {
     const [activeTab, setActiveTab] = useState(validTabs.has(requestedTab) ? requestedTab : initialTab);
     const [overview, setOverview] = useState(null);
     const [overviewLoading, setOverviewLoading] = useState(true);
+    const [overviewError, setOverviewError] = useState(false);
     const [team, setTeam] = useState([]);
     const [availableVisits, setAvailableVisits] = useState([]);
     const [refreshKey, setRefreshKey] = useState(0);
@@ -47,6 +50,7 @@ export default function AgendaWorkspace({ initialTab = 'hoy' }) {
     const [noteDetail, setNoteDetail] = useState({ open: false, note: null });
     const [quickMenu, setQuickMenu] = useState(false);
     const notifiedRef = useRef(new Set());
+    const overviewRequestRef = useRef(null);
 
     const mergeVisits = useCallback((items) => {
         setAvailableVisits((current) => {
@@ -73,19 +77,29 @@ export default function AgendaWorkspace({ initialTab = 'hoy' }) {
             });
     }, []);
 
-    const loadOverview = useCallback(async ({ silent = false } = {}) => {
+    const loadOverview = useCallback(async ({ silent = false, periodic = false } = {}) => {
+        if (!token || (periodic && overviewRequestRef.current)) return null;
+        overviewRequestRef.current?.abort();
+        const controller = new AbortController();
+        overviewRequestRef.current = controller;
         if (!silent) setOverviewLoading(true);
         try {
-            const response = await agendaClient.overview(token);
+            const response = await agendaClient.overview(token, controller.signal);
+            if (controller.signal.aborted) return null;
+            if (!response?.counts || ![response.today, response.overdue, response.upcoming, response.reminders].every(Array.isArray)) throw new Error("Invalid overview response");
+            setOverviewError(false);
             setOverview(response);
             mergeVisits([...(response?.today || []), ...(response?.overdue || []), ...(response?.upcoming || [])]);
             notifyDueReminders(response?.reminders || []);
             return response;
-        } catch (error) {
-            if (!silent) toast.error(error.message || 'No se pudo cargar la agenda');
+        } catch {
+            if (!controller.signal.aborted) setOverviewError(true);
             return null;
         } finally {
-            if (!silent) setOverviewLoading(false);
+            if (overviewRequestRef.current === controller) {
+                overviewRequestRef.current = null;
+                setOverviewLoading(false);
+            }
         }
     }, [mergeVisits, notifyDueReminders, token]);
 
@@ -96,14 +110,19 @@ export default function AgendaWorkspace({ initialTab = 'hoy' }) {
             agendaClient.team(token, controller.signal),
             agendaClient.listVisits(token, { limit: 500, order: 'desc' }, controller.signal),
         ]).then(([teamResponse, visitResponse]) => {
+            if (controller.signal.aborted) return;
             setTeam(teamResponse?.items || []);
             mergeVisits(visitResponse?.items || []);
         }).catch((error) => error.name !== 'AbortError' && console.error(error));
-        return () => controller.abort();
+        return () => {
+            controller.abort();
+            overviewRequestRef.current?.abort();
+            overviewRequestRef.current = null;
+        };
     }, [loadOverview, mergeVisits, token]);
 
     useEffect(() => {
-        const timer = setInterval(() => loadOverview({ silent: true }), 60_000);
+        const timer = setInterval(() => loadOverview({ silent: true, periodic: true }), 60_000);
         return () => clearInterval(timer);
     }, [loadOverview]);
 
@@ -209,14 +228,14 @@ export default function AgendaWorkspace({ initialTab = 'hoy' }) {
 
             <LocalizedElement><nav className="agenda2-tabs" aria-label="Secciones de agenda">
                 {visibleTabs.map(({ id, label, description, icon: Icon }) => (
-                    <button type="button" key={id} className={activeTab === id ? 'active' : ''} onClick={() => changeTab(id)}>
+                    <button type="button" key={id} className={activeTab === id ? 'active' : ''} aria-current={activeTab === id ? 'page' : undefined} onClick={() => changeTab(id)}>
                         <span><Icon size={18} /></span><span><strong>{label}</strong><small>{description}</small></span>
                     </button>
                 ))}
             </nav></LocalizedElement>
 
             <main className="agenda2-main">
-                {activeTab === 'hoy' && <AgendaToday overview={overview} loading={overviewLoading} onVisit={openVisit} onNewVisit={() => setVisitForm({ open: true, visit: null, date: null, client: null })} onNewNote={() => setNoteForm({ open: true, note: null, visit: null })} onOpenTab={changeTab} onReminderAction={reminderAction} />}
+                {activeTab === 'hoy' && <AgendaToday overview={overview} loading={overviewLoading} error={overviewError} onRetry={() => loadOverview()} onVisit={openVisit} onNewVisit={() => setVisitForm({ open: true, visit: null, date: null, client: null })} onNewNote={() => setNoteForm({ open: true, note: null, visit: null })} onOpenTab={changeTab} onReminderAction={reminderAction} />}
                 {activeTab === 'calendario' && <AgendaCalendarView key={refreshKey} token={token} users={team} onVisit={openVisit} onNewVisit={(date) => setVisitForm({ open: true, visit: null, date, client: null })} onLoaded={mergeVisits} refreshKey={refreshKey} />}
                 {activeTab === 'seguimientos' && <AgendaFollowUps key={refreshKey} token={token} onVisit={openVisit} onNote={openNote} initialPeriod={searchParams.get('period') || 'all'} />}
                 {activeTab === 'notas' && <AgendaNotesView token={token} refreshKey={refreshKey} onNote={openNote} onNewNote={() => setNoteForm({ open: true, note: null, visit: null })} />}
@@ -225,7 +244,7 @@ export default function AgendaWorkspace({ initialTab = 'hoy' }) {
 
             <div className="agenda2-mobile-fab">
                 {quickMenu && <div className="agenda2-fab-menu"><button type="button" onClick={() => { setQuickMenu(false); setNoteForm({ open: true, note: null, visit: null }); }}><StickyNote size={18} /> <TranslatedText>Nueva nota</TranslatedText></button><button type="button" onClick={() => { setQuickMenu(false); setVisitForm({ open: true, visit: null, date: null, client: null }); }}><CalendarDays size={18} /> <TranslatedText>Nueva visita</TranslatedText></button></div>}
-                <button type="button" aria-label=<TranslatedText><TranslatedText>{quickMenu ? 'Cerrar acciones' : 'Crear nuevo'}</TranslatedText></TranslatedText> onClick={() => setQuickMenu((value) => !value)}>{quickMenu ? <X size={22} /> : <Plus size={23} />}</button>
+                <button type="button" aria-expanded={quickMenu} aria-label={t(quickMenu ? 'Cerrar acciones' : 'Crear nuevo')} onClick={() => setQuickMenu((value) => !value)}>{quickMenu ? <X size={22} /> : <Plus size={23} />}</button>
             </div>
 
             <VisitFormDrawer open={visitForm.open} token={token} users={team} currentUser={user} visit={visitForm.visit} initialDate={visitForm.date} initialClient={visitForm.client} onClose={() => setVisitForm({ open: false, visit: null, date: null, client: null })} onSaved={afterVisitSaved} />

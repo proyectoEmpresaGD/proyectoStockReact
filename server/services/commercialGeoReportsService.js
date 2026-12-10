@@ -113,6 +113,18 @@ export function buildCommercialGeographyQuery(user, filters, overrideScope) {
     )
     SELECT c.pais, ${countryColumns},
        COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera)::int clientes_cartera,
+       -- Actividad significa EXISTENCIA de una factura autorizada del vendedor,
+       -- incluso si su importe es cero o negativo (abono). El mismo cliente
+       -- aparece una sola vez dentro de la cartera de su representante actual.
+       (COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera)
+        - COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera
+          AND f.fecha::date BETWEEN $1::date AND $2::date))::int clientes_sin_actual,
+       (COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera)
+        - COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera
+          AND f.fecha::date BETWEEN $3::date AND $4::date))::int clientes_sin_anterior,
+       (COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera)
+        - COUNT(DISTINCT c.codigo) FILTER (WHERE c.en_cartera
+          AND f.codclien IS NOT NULL))::int clientes_sin_ambos,
        ARRAY_AGG(DISTINCT c.codigo) FILTER (WHERE f.fecha::date BETWEEN $1::date AND $2::date) clientes_actual_codigos,
        COUNT(DISTINCT c.codigo) FILTER (WHERE f.fecha::date BETWEEN $1::date AND $2::date)::int clientes_actual,
        COUNT(f.codclien) FILTER (WHERE f.fecha::date BETWEEN $1::date AND $2::date)::int documentos_actual,
@@ -233,6 +245,53 @@ export function summarizeGeographyMonths(rawRows, filters, totals) {
   return months;
 }
 
+/** Misma evolución mensual ya consultada para el informe, agrupada por
+ * representante autorizado (no por el representante actual de la ficha).
+ * Verifica cada serie contra los totales del mismo representante. */
+export function summarizeRepresentativeMonths(rawRows, filters) {
+  if (!rawRows.length || !Object.hasOwn(rawRows[0], 'mes_actual_01')) return [];
+  const groups = new Map();
+  for (const row of rawRows) {
+    const representative = clean(row.representante);
+    if (!groups.has(representative)) groups.set(representative, []);
+    groups.get(representative).push(row);
+  }
+  return [...groups.entries()].map(([representante, rows]) => {
+    const totals = {
+      facturacionActual: rows.reduce((sum, r) => sum + numeric(r.actual, `actual ${representante}`), 0),
+      facturacionAnterior: rows.reduce((sum, r) => sum + numeric(r.anterior, `anterior ${representante}`), 0),
+    };
+    return { representante, representanteNombre: representativeDisplayName(representante),
+      actual: totals.facturacionActual, anterior: totals.facturacionAnterior,
+      monthly: summarizeGeographyMonths(rows, filters, totals) };
+  }).sort((a,b) => a.representanteNombre.localeCompare(b.representanteNombre,'es'));
+}
+
+// Dos indicadores positivos complementarios a los contadores históricos.
+// Se calculan por existencia de documentos autorizados, nunca por importe.
+// Los límites de intersección comprueban que las tres cifras de inactividad
+// puedan corresponder a UNA misma cartera, evitando presentar datos incoherentes.
+function withPortfolioActivity(row) {
+  const total = row.clientesCartera;
+  const sinActual = row.clientesSinActual;
+  const sinAnterior = row.clientesSinAnterior;
+  const sinAmbos = row.clientesSinAmbos;
+  const validCount = value => Number.isSafeInteger(value) && value >= 0 && value <= total;
+  if (!Number.isSafeInteger(total) || total < 0 ||
+      !validCount(sinActual) || !validCount(sinAnterior) || !validCount(sinAmbos) ||
+      sinAmbos > Math.min(sinActual, sinAnterior) ||
+      sinAmbos < Math.max(0, sinActual + sinAnterior - total)) {
+    throw new CommercialReportError(
+      'Los contadores de actividad de la cartera no son conciliables. Revisa los datos del ERP.',
+      422, 'COMMERCIAL_ACTIVITY_INCONSISTENT');
+  }
+  return {
+    ...row,
+    clientesConActual: total - sinActual,
+    clientesConAnterior: total - sinAnterior,
+  };
+}
+
 function prepareSelectedTerritoryClientsReport(rawRows, filters, scope) {
   if (rawRows.length > MAX_GROUPS) throw new CommercialReportError(LIMIT_ERROR, 422);
   const rows = rawRows.map((r) => {
@@ -246,14 +305,22 @@ function prepareSelectedTerritoryClientsReport(rawRows, filters, scope) {
       actual, anterior, diferencia: actual - anterior,
       variacion: reportYearVariance(actual, anterior),
       clientesCartera: numeric(r.clientes_cartera ?? 1, 'clientes de cartera'), clientes: numeric(r.clientes_actual ?? 0, 'clientes con factura'),
+      clientesSinActual: numeric(r.clientes_sin_actual ?? 0, 'clientes sin factura actual'),
+      clientesSinAnterior: numeric(r.clientes_sin_anterior ?? 0, 'clientes sin factura anterior'),
+      clientesSinAmbos: numeric(r.clientes_sin_ambos ?? 0, 'clientes sin factura de ambos períodos'),
       documentos: numeric(r.documentos_actual ?? 0, 'facturas'), documentosAnterior: numeric(r.documentos_anterior ?? 0, 'facturas anteriores'),
       facturasSinImporte: numeric(r.sin_importe ?? 0, 'facturas sin importe'),
     };
-  }).sort((a, b) => b.actual - a.actual || a.cliente.localeCompare(b.cliente, 'es'));
+  }).map(withPortfolioActivity).sort((a, b) => b.actual - a.actual || a.cliente.localeCompare(b.cliente, 'es'));
   const summary = {
     grupos: rows.length ? 1 : 0,
     gruposConFacturas: rows.some(r => r.documentos > 0) ? 1 : 0,
     clientesCartera: rows.reduce((sum,r) => sum + r.clientesCartera, 0),
+    clientesConFacturasActual: rows.reduce((sum,r) => sum + r.clientesConActual, 0),
+    clientesConFacturasAnterior: rows.reduce((sum,r) => sum + r.clientesConAnterior, 0),
+    clientesSinFacturacionActual: rows.reduce((sum,r) => sum + r.clientesSinActual, 0),
+    clientesSinFacturacionAnterior: rows.reduce((sum,r) => sum + r.clientesSinAnterior, 0),
+    clientesSinFacturacionAmbos: rows.reduce((sum,r) => sum + r.clientesSinAmbos, 0),
     clientesConFacturas: new Set(rows.filter(r => r.documentos > 0).map(r => r.codigo)).size,
     facturacionActual: rows.reduce((total, r) => total + r.actual, 0),
     facturacionAnterior: rows.reduce((total, r) => total + r.anterior, 0),
@@ -265,10 +332,17 @@ function prepareSelectedTerritoryClientsReport(rawRows, filters, scope) {
       pais: r.pais, provincia: filters.type === 'provincias' ? r.provincia : '',
       etiqueta: geoLabel(r.pais, filters.type === 'provincias' ? r.provincia : ''),
       representante: r.representante, origenCartera: r.origenCartera,
-      clientesCartera: 0, clientes: 0, documentos: 0, actual: 0, anterior: 0, facturasSinImporte: 0,
+      clientesCartera: 0, clientes: 0, clientesConActual: 0, clientesConAnterior: 0,
+      clientesSinActual: 0, clientesSinAnterior: 0,
+      clientesSinAmbos: 0, documentos: 0, actual: 0, anterior: 0, facturasSinImporte: 0,
     });
     const dest = reps.get(r.representante);
     dest.clientesCartera += r.clientesCartera;
+    dest.clientesConActual += r.clientesConActual;
+    dest.clientesConAnterior += r.clientesConAnterior;
+    dest.clientesSinActual += r.clientesSinActual;
+    dest.clientesSinAnterior += r.clientesSinAnterior;
+    dest.clientesSinAmbos += r.clientesSinAmbos;
     dest.clientes += r.documentos > 0 ? 1 : 0;
     dest.documentos += r.documentos;
     dest.facturasSinImporte += r.facturasSinImporte;
@@ -284,7 +358,8 @@ function prepareSelectedTerritoryClientsReport(rawRows, filters, scope) {
     if (!byClient.has(row.codigo)) byClient.set(row.codigo, { ...row, portfolioRep: row.clientesCartera ? row.representante : null, salesReps: new Set(row.documentos > 0 || row.documentosAnterior > 0 || row.anterior !== 0 ? [row.representante] : []) });
     else {
       const dest = byClient.get(row.codigo);
-      for (const key of ['actual','anterior','documentos','documentosAnterior','clientesCartera','facturasSinImporte']) dest[key] += row[key];
+      for (const key of ['actual','anterior','documentos','documentosAnterior','clientesCartera','facturasSinImporte',
+        'clientesConActual','clientesConAnterior','clientesSinActual','clientesSinAnterior','clientesSinAmbos']) dest[key] += row[key];
       if (row.documentos > 0 || row.documentosAnterior > 0 || row.anterior !== 0) dest.salesReps.add(row.representante);
       if (row.clientesCartera) dest.portfolioRep = row.representante;
       dest.clientes = dest.documentos > 0 ? 1 : 0;
@@ -298,7 +373,21 @@ function prepareSelectedTerritoryClientsReport(rawRows, filters, scope) {
     row.origenCartera = row.clientesCartera ? portfolioOrigin(portfolioRep,scope) : 'Facturación histórica autorizada';
     return row;
   }).sort((a,b) => b.actual-a.actual || a.cliente.localeCompare(b.cliente,'es'));
-  return { mode: filters.type === 'provincias' ? 'clientes_provincia' : 'clientes_pais', rows: detail, summary, totalRows: detail.length, representativeRows,
+  // Solo se expone el desglose individual cuando se ha filtrado un territorio.
+  // Los registros proceden exclusivamente de la consulta autorizada.
+  const portfolioClients = rows.filter(r => r.clientesCartera > 0).map(r => ({
+    codigo: r.codigo, cliente: r.cliente, pais: r.pais, provincia: r.provincia,
+    representante: r.representante, clientesConActual: r.clientesConActual,
+    clientesConAnterior: r.clientesConAnterior, clientesSinAmbos: r.clientesSinAmbos,
+  }));
+  const inactiveClients = rows.filter(r => r.clientesCartera > 0 &&
+    (r.clientesSinActual || r.clientesSinAnterior || r.clientesSinAmbos)).map(r => ({
+    codigo: r.codigo, cliente: r.cliente, pais: r.pais, provincia: r.provincia,
+    representante: r.representante, clientesSinActual: r.clientesSinActual,
+    clientesSinAnterior: r.clientesSinAnterior, clientesSinAmbos: r.clientesSinAmbos,
+  }));
+  return { mode: filters.type === 'provincias' ? 'clientes_provincia' : 'clientes_pais', rows: detail, summary, totalRows: detail.length, representativeRows, inactiveClients, portfolioClients,
+    representativeMonthly: summarizeRepresentativeMonths(rawRows, filters),
     monthly: summarizeGeographyMonths(rawRows, filters, summary),
     charts: detail.filter(r => r.actual !== 0).sort((a,b)=>Math.abs(b.actual)-Math.abs(a.actual)).slice(0, 10).map(r => ({ label: r.cliente, value: r.actual })) };
 }
@@ -323,10 +412,13 @@ export function prepareGeographyReport(rows, filters, scope = {}) {
       variacion: reportYearVariance(actual, anterior),
       clientes: numeric(r.clientes_actual ?? 0, 'clientes'),
       clientesCartera: numeric(r.clientes_cartera ?? r.clientes_actual ?? 0, 'clientes de cartera'),
+      clientesSinActual: numeric(r.clientes_sin_actual ?? 0, 'clientes sin factura actual'),
+      clientesSinAnterior: numeric(r.clientes_sin_anterior ?? 0, 'clientes sin factura anterior'),
+      clientesSinAmbos: numeric(r.clientes_sin_ambos ?? 0, 'clientes sin factura de ambos períodos'),
       documentos: numeric(r.documentos_actual ?? 0, 'documentos'),
       facturasSinImporte: numeric(r.sin_importe ?? 0, 'facturas sin importe'),
     };
-  });
+  }).map(withPortfolioActivity);
   const byTerritory = new Map();
   const activeCodes = new Map();
   for (const [index, item] of representativeRows.entries()) {
@@ -337,10 +429,12 @@ export function prepareGeographyReport(rows, filters, scope = {}) {
     }
     if (!byTerritory.has(key)) byTerritory.set(key, {
       ...item, representante: '', origenCartera: '', actual: 0, anterior: 0,
-      clientes: 0, clientesCartera: 0, documentos: 0, facturasSinImporte: 0,
+      clientes: 0, clientesCartera: 0, clientesConActual: 0, clientesConAnterior: 0, clientesSinActual: 0,
+      clientesSinAnterior: 0, clientesSinAmbos: 0, documentos: 0, facturasSinImporte: 0,
     });
     const dest = byTerritory.get(key);
-    for (const field of ['actual', 'anterior', 'clientes', 'clientesCartera', 'documentos', 'facturasSinImporte'])
+    for (const field of ['actual', 'anterior', 'clientes', 'clientesCartera', 'clientesConActual', 'clientesConAnterior', 'clientesSinActual',
+      'clientesSinAnterior', 'clientesSinAmbos', 'documentos', 'facturasSinImporte'])
       dest[field] += item[field];
   }
   const grouped = [...byTerritory.entries()].map(([key,item]) => ({
@@ -351,11 +445,17 @@ export function prepareGeographyReport(rows, filters, scope = {}) {
     grupos: grouped.length,
     gruposConFacturas: grouped.filter(r => r.documentos > 0).length,
     clientesCartera: grouped.reduce((s,r)=>s+r.clientesCartera,0),
+    clientesConFacturasActual: grouped.reduce((s,r)=>s+r.clientesConActual,0),
+    clientesConFacturasAnterior: grouped.reduce((s,r)=>s+r.clientesConAnterior,0),
+    clientesSinFacturacionActual: grouped.reduce((s,r)=>s+r.clientesSinActual,0),
+    clientesSinFacturacionAnterior: grouped.reduce((s,r)=>s+r.clientesSinAnterior,0),
+    clientesSinFacturacionAmbos: grouped.reduce((s,r)=>s+r.clientesSinAmbos,0),
     facturacionActual: grouped.reduce((s,r)=>s+r.actual,0),
     facturacionAnterior: grouped.reduce((s,r)=>s+r.anterior,0),
     documentos: grouped.reduce((s,r)=>s+r.documentos,0),
   };
   return { mode: 'territorios', summary, rows: grouped, totalRows: grouped.length, representativeRows,
+    representativeMonthly: summarizeRepresentativeMonths(rows, filters),
     monthly: summarizeGeographyMonths(rows, filters, summary),
     charts: grouped.filter(r => r.actual !== 0).sort((a,b)=>Math.abs(b.actual)-Math.abs(a.actual)).slice(0,10)
       .map(r => ({label:r.etiqueta,value:r.actual})) };
@@ -543,7 +643,8 @@ export function prepareProductsReport(rows, filters, scope = {}) {
   return { summary, rows:result, totalRows:result.length, representativeRows, brandRows,
     brandCharts:brandRows.filter(r=>r.importe!==0).sort((a,b)=>Math.abs(b.importe)-Math.abs(a.importe)).slice(0,12)
       .map(r=>({ label:`${r.marcaNombre} · ${r.etiqueta}`, value:r.importe })),
-    charts: result.filter(r=>r[metric]>0).sort((a,b)=>Math.abs(b[metric])-Math.abs(a[metric])).slice(0,12)
+    // El gráfico conserva también las rectificativas netas negativas; la tabla y los totales no cambian.
+    charts: result.filter(r=>r[metric]!==0).sort((a,b)=>Math.abs(b[metric])-Math.abs(a[metric]) || b[metric]-a[metric]).slice(0,12)
       .map(r=>({ label:`${r.marcaNombre} · ${r.articulo}`,value:r[metric] })) };
 }
 
@@ -686,7 +787,10 @@ import { addVisualChartSheet, addMonthlyComparisonChartSheet } from './reportVis
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
 import { commercialReportChartItems, commercialChartTitle } from './commercialReportPdf.js';
 
-const safeCell=(v)=>typeof v==='string' && /^[\s\r\n]*[=+@\-\t]/.test(v) ? `'${v}` : v;
+// Algunos campos de CDI contienen caracteres invisibles antes del signo de una
+// fórmula. Forzar texto también en esos casos evita interpretar nombres como
+// instrucciones de Excel, sin transformar celdas numéricas ni etiquetas normales.
+const safeCell=(v)=>typeof v==='string' && /^[\s\u200B-\u200D\u2060\uFEFF\u0000-\u001F\u007F]*[=+@\-]/u.test(v) ? `'${v}` : v;
 export async function createCommercialGeoExcel(report,{xlsx}={}) {
   const XLSX=xlsx || (await import('xlsx-js-style')).default;
   const wb=XLSX.utils.book_new();
@@ -704,7 +808,10 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
       'Resumen': 'Estos son los resultados principales. Consulta «Criterios» para saber qué significa cada cifra.',
       'Detalle': selectedTerritoryClients ? 'Cada fila es un cliente del territorio elegido. Actual = fechas elegidas; Anterior = mismas fechas del año pasado.' : geographic ? 'Cada fila es un país o provincia. Los importes corresponden a facturas de representantes autorizados.' : 'Cada fila identifica una referencia, su marca y sus cantidades facturadas.',
       'Evolución mensual': 'Compara el importe facturado de cada mes con el mismo mes del año anterior. Diferencia = Actual menos Anterior.',
-      'Por representante': 'Atribuye ventas al representante de cada factura; la cartera actual se cuenta una sola vez.',
+      'Por representante': 'Atribuye ventas al representante de cada factura. Los clientes de cartera con facturas se calculan por existencia de documentos autorizados, no por su importe; también se muestran los que no han facturado en ninguno de los dos períodos.',
+      'Evolución representantes': 'Cada fila compara un mes de un representante autorizado con el mismo mes del ejercicio anterior.',
+      'Actividad clientes': 'Detalle de los clientes de cartera del territorio seleccionado: con facturas por período y sin facturas en los dos. Un abono o importe cero cuenta como factura.',
+      'Clientes sin facturas': 'Relación de clientes inactivos únicamente del país o provincia seleccionado. Una factura de importe cero o un abono sí cuentan como actividad.',
       'Facturas sin importe': 'Estas facturas necesitan revisión: no tienen importe informado y no se han sumado al total. El informe se marca PARCIAL.',
       'Criterios': 'Empieza aquí si tienes dudas: encontrarás qué significa cada cifra, cómo comparar y qué revisar.',
     };
@@ -750,6 +857,7 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
       ? 'Se utiliza la ubicación actual del cliente. La facturación no es dinero cobrado; no se convierten monedas.'
       : 'Las cantidades solo son comparables si utilizan la misma unidad de medida. Solo se incluyen artículos de Arena, Bassari, Flamenco, Harbour y CJM; se excluyen portes.'],
     ['Permisos', 'Se aplican las restricciones de cartera y de series H/HH configuradas para el usuario.'],
+    ...(geographic ? [['¿Cómo interpretar la actividad de cartera?', 'Con facturas = clientes de la cartera actual con al menos una factura autorizada del representante en el período señalado, aunque sea un abono o de importe cero. Sin facturas en ambos = sin ninguna factura autorizada en los dos períodos.']] : []),
   ];
   if (geographic) {
     const mainKpis = [
@@ -757,6 +865,9 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
       ['Facturación del período', summary.facturacionActual],
       ['Cambio frente al año anterior', summary.facturacionActual - summary.facturacionAnterior],
       ['Variación frente al año anterior (%)', reportYearVariance(summary.facturacionActual, summary.facturacionAnterior, { partial: summary.totalesParciales }) ?? '—'],
+      ['Cartera con facturas en el período', summary.clientesConFacturasActual ?? 0],
+      ['Cartera con facturas año anterior', summary.clientesConFacturasAnterior ?? 0],
+      ['Cartera sin facturas ambos períodos', summary.clientesSinFacturacionAmbos ?? 0],
     ];
     if (summary.totalesParciales) mainKpis.push(['AVISO: facturas sin importe', summary.facturasSinImporte || 0]);
     sheet('Resumen', ['Dato para la reunión', 'Resultado'], mainKpis, [1]);
@@ -799,13 +910,42 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
   // sin añadir cifras al total general ni revelar otras carteras.
   // El desglose de equipo solo aparece si hay más de un representante.
   // Se agrupa por responsable sin repetir una fila por cada artículo o factura.
-  if (new Set((report.representativeRows || []).map(r => r.representante)).size > 1) {
+  if (geographic ? (report.representativeRows || []).length > 0
+    : new Set((report.representativeRows || []).map(r => r.representante)).size > 1) {
     if (geographic) sheet('Por representante',
-      ['Representante responsable', 'País / Provincia', 'Clientes de cartera', 'Facturación actual', 'Año anterior', 'Variación (%)'],
+      ['Representante responsable', 'País / Provincia', 'Clientes de cartera',
+        `Con facturas ${filters.from.slice(0,4)}`, `Con facturas ${filters.prevFrom.slice(0,4)}`,
+        'Sin facturas ambos períodos', 'Facturación actual', 'Año anterior', 'Variación (%)'],
       report.representativeRows.map(r => [r.representanteNombre || representativeDisplayName(r.representante),
-        r.etiqueta, r.clientesCartera, r.actual, r.anterior, summary.totalesParciales ? '' : r.variacion ?? '']), [3, 4], [5]);
+        r.etiqueta, r.clientesCartera, r.clientesConActual, r.clientesConAnterior, r.clientesSinAmbos,
+        r.actual, r.anterior, summary.totalesParciales ? '' : r.variacion ?? '']), [6, 7], [8]);
     else sheet('Por representante', ['Representante responsable','País / Cliente','Marca','Referencia','Artículo','Cantidad actual','Cantidad anterior','Variación cantidad (%)'],
       report.representativeRows.map(r=>[r.representanteNombre || representativeDisplayName(r.representante), r.etiqueta, r.marcaNombre,r.articulo,r.descripcion,r.unidades,r.unidadesAnterior,r.unidadesVariacion ?? '']),[5,6],[7]);
+  }
+  if (geographic && (report.representativeMonthly || []).length) {
+    sheet('Evolución representantes',
+      ['Representante responsable', 'Mes', filters.from.slice(0,4), filters.prevFrom.slice(0,4),
+        'Diferencia', 'Variación (%)'],
+      report.representativeMonthly.flatMap(rep => rep.monthly.map(m => [
+        rep.representanteNombre || representativeDisplayName(rep.representante), m.mes,
+        m.actual, m.anterior, m.diferencia, summary.totalesParciales ? '' : m.variacion ?? '',
+      ])), [2,3,4], [5]);
+  }
+  if (geographic && (report.portfolioClients || []).length) {
+    sheet('Actividad clientes',
+      ['Representante responsable', 'Código cliente', 'Cliente',
+        `Con facturas ${filters.from.slice(0,4)}`, `Con facturas ${filters.prevFrom.slice(0,4)}`,
+        'Sin facturas ambos'],
+      report.portfolioClients.map(r => [representativeDisplayName(r.representante), r.codigo, r.cliente,
+        r.clientesConActual, r.clientesConAnterior, r.clientesSinAmbos]));
+  }
+  if (geographic && (report.inactiveClients || []).some(r => r.clientesSinActual || r.clientesSinAnterior || r.clientesSinAmbos)) {
+    sheet('Clientes sin facturas',
+      ['Representante responsable','Código cliente','Cliente',
+        `Sin facturas ${filters.from.slice(0,4)}`, `Sin facturas ${filters.prevFrom.slice(0,4)}`, 'Sin facturas ambos'],
+      report.inactiveClients.filter(r => r.clientesSinActual || r.clientesSinAnterior || r.clientesSinAmbos)
+        .map(r => [representativeDisplayName(r.representante),r.codigo,r.cliente,
+          r.clientesSinActual,r.clientesSinAnterior,r.clientesSinAmbos]));
   }
   if (geographic && (summary.facturasSinImporte || 0) > 0) {
     sheet('Facturas sin importe',
@@ -825,7 +965,7 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
   // las incidencias permanecen accesibles sin ocupar el inicio del libro.
   wb.SheetNames = ['Resumen', 'Gráfico', 'Gráfico mensual',
     'Gráfico artículos', 'Detalle', 'Evolución mensual',
-    'Por representante', 'Facturas sin importe', 'Criterios']
+    'Por representante', 'Evolución representantes', 'Actividad clientes', 'Clientes sin facturas', 'Facturas sin importe', 'Criterios']
     .filter(name => wb.SheetNames.includes(name));
   wb.Workbook={Views:[{activeTab:0}]};
   wb.Props={Title:title,Subject:'Cartera comercial autorizada',Author:'CJM Group · Stock React',CreatedDate:new Date()};

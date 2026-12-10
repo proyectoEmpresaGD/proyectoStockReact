@@ -31,7 +31,7 @@ const validQueryDate = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text || '') && !Numb
 
 function Metric({ icon: Icon, label, value, note }) {
     return (
-        <div className="flex min-w-0 items-start gap-3 rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 shadow-sm">
+        <div className="cjm-phase5-entry-metric flex min-w-0 items-start gap-3 rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 shadow-sm">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)]"><Icon size={20} /></span>
             <div className="min-w-0">
                 <p className="text-xs font-medium text-[var(--cjm-muted)]">{label}</p>
@@ -52,7 +52,7 @@ function EntryCard({ entry, canViewStock, token, expanded, onToggle, isChanged, 
     const brand = (String(entry.codprodu).match(/^[A-Za-z]+/) || [])[0] || 'ST';
     const metres = USING_CONFIRMED_RECEIPTS && receivedUnit(entry) === 'm';
     return (
-        <article className="group rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 transition-colors hover:border-[var(--cjm-primary-border)] sm:px-5 sm:py-4">
+        <article className="cjm-phase5-entry-card group rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 transition-colors hover:border-[var(--cjm-primary-border)] sm:px-5 sm:py-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
             <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center sm:gap-4">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--cjm-primary-border)] bg-[var(--cjm-primary-soft)] text-xs font-extrabold tracking-widest text-[var(--cjm-primary-deep)]" aria-hidden="true">{brand.slice(0, 3).toUpperCase()}</div>
@@ -83,10 +83,10 @@ function EntryCard({ entry, canViewStock, token, expanded, onToggle, isChanged, 
                     </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                    <button type="button" onClick={onToggle} aria-expanded={expanded} aria-controls={detailsId} className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--cjm-primary-border)] bg-[var(--cjm-primary-soft)] px-2.5 text-xs font-semibold text-[var(--cjm-primary-deep)] hover:bg-[var(--cjm-primary-border)]" title={t(expanded ? 'Ocultar lotes' : 'Ver lotes')}><span>{t(expanded ? 'Ocultar lotes' : 'Ver lotes')}</span><ChevronDown size={15} className={`transition-transform ${expanded ? 'rotate-180' : ''}`}/></button>
-                    <button type="button" onClick={() => onCopy(entry.codprodu)} className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--cjm-muted)] hover:bg-[var(--cjm-surface-muted)] hover:text-[var(--cjm-primary-deep)]" title={`Copiar referencia ${entry.codprodu}`} aria-label={`Copiar referencia ${entry.codprodu}`}><Copy size={16} /></button>
+                    <button type="button" onClick={onToggle} aria-expanded={expanded} aria-controls={detailsId} className="cjm-phase5-entry-action inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--cjm-primary-border)] bg-[var(--cjm-primary-soft)] px-2.5 text-xs font-semibold text-[var(--cjm-primary-deep)] hover:bg-[var(--cjm-primary-border)]" title={t(expanded ? 'Ocultar lotes' : 'Ver lotes')}><span>{t(expanded ? 'Ocultar lotes' : 'Ver lotes')}</span><ChevronDown size={15} className={`transition-transform ${expanded ? 'rotate-180' : ''}`}/></button>
+                    <button type="button" onClick={() => onCopy(entry.codprodu)} className="cjm-phase5-entry-action flex h-9 w-9 items-center justify-center rounded-xl text-[var(--cjm-muted)] hover:bg-[var(--cjm-surface-muted)] hover:text-[var(--cjm-primary-deep)]" title={`Copiar referencia ${entry.codprodu}`} aria-label={`Copiar referencia ${entry.codprodu}`}><Copy size={16} /></button>
                     {canViewStock && (
-                        <Link to={`/stock?buscar=${encodeURIComponent(entry.codprodu)}`} className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)] transition hover:bg-[var(--cjm-primary-border)]" title={`Abrir referencia exacta ${entry.codprodu} en stock`} aria-label={`Abrir referencia exacta ${entry.codprodu} en stock`}><ArrowRight size={18} /></Link>
+                        <Link to={`/stock?buscar=${encodeURIComponent(entry.codprodu)}`} className="cjm-phase5-entry-action flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)] transition hover:bg-[var(--cjm-primary-border)]" title={`Abrir referencia exacta ${entry.codprodu} en stock`} aria-label={`Abrir referencia exacta ${entry.codprodu} en stock`}><ArrowRight size={18} /></Link>
                     )}
                 </div>
             </div>
@@ -257,8 +257,8 @@ export default function EntradasPage() {
     const yesterday = offsetLocalDate(today, -1);
     const dateLabel = isToday ? t('Hoy') : selectedDate === yesterday ? t('Ayer') : fullDate(selectedDate);
     return (
-        <PageShell maxWidth="max-w-7xl">
-            <section className="relative overflow-hidden rounded-[1.6rem] border border-[var(--cjm-primary-border)] bg-[var(--cjm-surface-muted)] p-5 sm:p-7">
+        <PageShell maxWidth="max-w-7xl" className="cjm-phase5-entradas" variant="operational">
+            <section className="cjm-phase5-entry-hero relative overflow-hidden rounded-[1.6rem] border border-[var(--cjm-primary-border)] bg-[var(--cjm-surface-muted)] p-5 sm:p-7">
                 <div className="pointer-events-none absolute -right-14 -top-16 h-56 w-56 rounded-full bg-[var(--cjm-primary-soft)] blur-2xl" aria-hidden="true" />
                 <div className="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
                     <div className="flex min-w-0 items-start gap-4">
@@ -285,11 +285,11 @@ export default function EntradasPage() {
                 <Metric icon={Bell} label={t('Avisos pendientes')} value={isToday ? todayUnreadCount : '—'} note={t(isToday ? 'Cambios detectados en este navegador' : 'Disponibles en la vista de hoy')} />
             </div>
 
-            <section className="mt-5 rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 sm:p-5" aria-label="Buscar y filtrar entradas">
+            <section className="cjm-phase5-entry-filters mt-5 rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 sm:p-5" aria-label="Buscar y filtrar entradas">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="inline-flex gap-1 rounded-xl bg-[var(--cjm-surface-muted)] p-1" role="group" aria-label="Selección de fecha rápida">
-                        <button type="button" onClick={() => setSelectedDate(today)} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${isToday ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)] shadow-sm' : 'cjm-muted hover:bg-[var(--cjm-surface)]'}`}>{t('Hoy')}</button>
-                        <button type="button" onClick={() => setSelectedDate(yesterday)} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${selectedDate === yesterday ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)] shadow-sm' : 'cjm-muted hover:bg-[var(--cjm-surface)]'}`}>{t('Ayer')}</button>
+                        <button type="button" onClick={() => setSelectedDate(today)} aria-pressed={isToday} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${isToday ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)] shadow-sm' : 'cjm-muted hover:bg-[var(--cjm-surface)]'}`}>{t('Hoy')}</button>
+                        <button type="button" onClick={() => setSelectedDate(yesterday)} aria-pressed={selectedDate === yesterday} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${selectedDate === yesterday ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)] shadow-sm' : 'cjm-muted hover:bg-[var(--cjm-surface)]'}`}>{t('Ayer')}</button>
                     </div>
                     <label className="flex items-center gap-2 text-xs font-semibold text-[var(--cjm-muted)]">
                         <CalendarDays size={16} aria-hidden="true" /> {t('Fecha')}
@@ -317,15 +317,15 @@ export default function EntradasPage() {
                 <p className="mt-2 text-xs text-[var(--cjm-muted)]">{t(USING_CONFIRMED_RECEIPTS ? 'Ordenado por la fecha/hora del albarán configurada; cuando falta la hora se muestra al final.' : 'El orden usa la última modificación de stock, no la hora de recepción de mercancía.')}</p>
             </section>
 
-            <section className="mt-6" aria-labelledby="entries-section-title" aria-live="polite">
+            <section className="cjm-phase5-entry-results mt-6" aria-labelledby="entries-section-title" aria-live="polite" aria-busy={loading}>
                 <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                     <div>
                         <h2 id="entries-section-title" className="text-lg font-bold app-text">{t(USING_CONFIRMED_RECEIPTS ? 'Entradas del' : 'Actividad del')} {dateLabel.toLowerCase()}</h2>
                         <p className="cjm-muted mt-1 text-xs">{filtered.length} {t(filtered.length === 1 ? 'referencia' : 'referencias')} {t(search ? 'coincidentes' : 'registradas')}{isToday && lastUpdated ? ` · ${t('Última consulta')}: ${timeFormat.format(lastUpdated)}` : ''}</p>
                     </div>
                     <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--cjm-border)] bg-[var(--cjm-surface-muted)] p-1" role="group" aria-label="Filtrar actividad">
-                        <button type="button" onClick={() => setView('all')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === 'all' ? 'bg-[var(--cjm-surface)] app-text shadow-sm' : 'cjm-muted'}`}>{t('Todas')}</button>
-                        {isToday && <button type="button" onClick={() => setView('changed')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === 'changed' ? 'bg-[var(--cjm-surface)] app-text shadow-sm' : 'cjm-muted'}`}>{t('Cambios detectados')} ({changedCodes.size})</button>}
+                        <button type="button" onClick={() => setView('all')} aria-pressed={view === 'all'} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === 'all' ? 'bg-[var(--cjm-surface)] app-text shadow-sm' : 'cjm-muted'}`}>{t('Todas')}</button>
+                        {isToday && <button type="button" onClick={() => setView('changed')} aria-pressed={view === 'changed'} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === 'changed' ? 'bg-[var(--cjm-surface)] app-text shadow-sm' : 'cjm-muted'}`}>{t('Cambios detectados')} ({changedCodes.size})</button>}
                     </div>
                 </div>
                 <p className="mb-3 flex items-center gap-2 text-xs text-[var(--cjm-muted)]"><Info size={14} className="shrink-0" /> {t(USING_CONFIRMED_RECEIPTS ? 'La hora procede del campo configurado en el albarán de compra. Si no existe, no se inventa.' : 'Las horas de recepción no están disponibles. Solo se muestra la hora en que este navegador detecta un cambio.')}</p>

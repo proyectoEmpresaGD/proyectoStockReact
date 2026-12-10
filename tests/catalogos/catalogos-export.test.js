@@ -132,3 +132,32 @@ test('la interfaz usa una ruta autenticada y no descarga solo la página actual'
   assert.match(code, /incluirObsoletos/);
   assert.match(code, /Descargar Excel \(\.xlsx\)/);
 });
+
+test('resumen Excel calcula categorías y estados una única vez sin alterar los valores', async () => {
+  const fake = fakeXlsx();
+  let resumen;
+  const append = fake.xlsx.utils.book_append_sheet;
+  fake.xlsx.utils.book_append_sheet = (book, ws, name) => {
+    if (name === 'Resumen') resumen = ws;
+    append(book, ws, name);
+  };
+  const productos = [
+    producto({ categoria: 'libros', stockactual: 0, obsoleto: false }),
+    producto({ categoria: 'perchas', stockactual: 4, obsoleto: true }),
+    producto({ categoria: 'carre', stockactual: null, stock_registrado: false, obsoleto: true }),
+    producto({ categoria: 'libros', stockactual: 15, stock_registrado: true, obsoleto: false }),
+    producto({ categoria: 'otro', stockactual: 1, stock_registrado: false, obsoleto: false }),
+  ];
+  await crearLibroCatalogos(productos, parseCatalogosFilters({}), true,
+    { xlsx: fake.xlsx, fecha: '30/11/2026' });
+  const filas = resumen.__data;
+  assert.deepEqual(filas.slice(9, 15), [
+    ['Total de artículos', 5],
+    ['Libros', 2],
+    ['Carré Game', 1],
+    ['Perchas', 1],
+    ['Con stock', 2],
+    ['Obsoletos', 2],
+  ]);
+  assert.deepEqual(fake.sheets, ['Resumen', 'Todos']);
+});

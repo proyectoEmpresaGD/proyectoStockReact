@@ -1,5 +1,12 @@
-let poolsByDbPromise = new Map();
+import { sqlServerTlsOptions } from "./connectionSecurity.js";
+
+import { createSqlPoolCache } from "./sqlPoolCache.js";
+
+const acquirePool = createSqlPoolCache({
+    onPoolError: () => console.warn("[SQL Server] Error de conexión del pool."),
+});
 let sqlModulePromise;
+let legacyTlsWarningShown = false;
 
 async function loadSqlModule() {
     if (!sqlModulePromise) {
@@ -17,14 +24,19 @@ function buildConfig(databaseOverride) {
 
     if (!user || !password || !server) return null;
 
+    const tls = sqlServerTlsOptions();
+    if (process.env.NODE_ENV === 'production' && tls.mode === 'legacy' && !legacyTlsWarningShown) {
+        legacyTlsWarningShown = true;
+        console.warn('SQL Server TLS: conexión legacy detectada. Verificar el certificado en staging y configurar DB_SQLSERVER_TLS_MODE=verify.');
+    }
+
     return {
         user,
         password,
         server,
         database,
         options: {
-            encrypt: false,
-            trustServerCertificate: true,
+            ...tls.options,
             enableArithAbort: true,
         },
         pool: {
@@ -47,18 +59,8 @@ export async function getSqlServerClient(opts = {}) {
     const db = opts.database || null;
     const key = db || '__default__';
 
-    if (!poolsByDbPromise.has(key)) {
-        const config = buildConfig(db);
-        if (!config) return null;
-
-        const p = new mod.default.ConnectionPool(config).connect().catch((err) => {
-            poolsByDbPromise.delete(key);
-            throw err;
-        });
-
-        poolsByDbPromise.set(key, p);
-    }
-
-    const pool = await poolsByDbPromise.get(key);
+    const config = buildConfig(db);
+    if (!config) return null;
+    const pool = await acquirePool(key, () => new mod.default.ConnectionPool(config));
     return { pool, sql: mod.default, database: db || (process.env.DB_NAME || 'CJMW_Web') };
 }

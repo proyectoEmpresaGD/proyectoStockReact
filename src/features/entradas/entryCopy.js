@@ -2,6 +2,8 @@ import { useLanguage } from '../../i18n/LanguageContext.jsx';
 
 // Texto de la nueva interfaz; no se traducen referencias ni descripciones comerciales.
 const english = {
+    'Filtrar avisos de entradas': 'Filter incoming stock notices',
+    'No leído': 'Unread',
     'Metros en albarán': 'Metres on delivery notes',
     'Cantidad en albarán': 'Quantity on delivery notes',
     'Cantidad en albaranes': 'Quantity on purchase delivery notes',

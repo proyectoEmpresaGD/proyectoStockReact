@@ -1,4 +1,5 @@
 import { Router, json } from 'express';
+import { createFairOcrLimit } from '../middlewares/fairOcrLimit.js';
 import { requireRouteAccess } from '../middlewares/requireRouteAccess.js';
 import { createFairService } from '../services/feriasService.js';
 import { createFairCardOcr } from '../services/feriasOcr.js';
@@ -18,6 +19,7 @@ const requireReportAdministrator = (req,res,next) => {
 
 export function createFeriasRouter({pool, service=createFairService({pool}), ocr=createFairCardOcr()}={}) {
   const router=Router();
+  const limitOcr=createFairOcrLimit();
   router.use(requireRouteAccess('/ferias','comercial','administracion'), json({limit:'2mb'}));
   router.use((req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   const wrap=action=>async(req,res)=>{
@@ -35,8 +37,14 @@ export function createFeriasRouter({pool, service=createFairService({pool}), ocr
   router.post('/disponibilidad',wrap(async(req,res)=>res.json(await service.checkAvailability(req.body?.lines))));
   router.post('/tarjeta/leer',wrap(async(req,res)=>{
     if(req.body?.allowExternalOcr!==true) return res.status(400).json({message:'Debes confirmar el uso del lector automático antes de enviar la tarjeta.'});
-    const fields=await ocr.extract(req.body.image);
+    const {image,images}=req.body;
+    if(images!==undefined && (!Array.isArray(images)||images.length<1||images.length>2||image!==undefined)) {
+      return res.status(400).json({message:'Envía una o dos caras de la misma tarjeta, sin combinar los formatos de envío.'});
+    }
+    return limitOcr(req,res,async()=>{
+    const fields=await ocr.extract(images??image);
     res.json({fields,reviewRequired:true,message:'Comprueba cada dato con la tarjeta antes de enviarlo.'});
+    });
   }));
   router.get('/solicitudes',wrap(async(req,res)=>res.json({requests:await service.listRecent(req.user)})));
   router.get('/visitas',wrap(async(req,res)=>res.json(await service.listVisitors(req.query, req.user))));

@@ -2,6 +2,7 @@ import { attachPoolErrorHandler } from "./postgresResilience.js";
 // server/db/pool.js
 import pg from "pg";
 import "dotenv/config";
+import { postgresConnectionOptions } from "./connectionSecurity.js";
 
 const { Pool } = pg;
 
@@ -13,12 +14,16 @@ if (!process.env.DATABASE_URL) {
         async query() {
             throw new Error("DATABASE_URL no definida en Vercel (Env Variables).");
         },
+        async connect() {
+            throw new Error("DATABASE_URL no definida en Vercel (Env Variables).");
+        },
         async end() { },
     };
 } else {
     pool = new Pool({
-        connectionString: process.env.DATABASE_URL,
-        ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
+        ...postgresConnectionOptions(process.env.DATABASE_URL, {
+            production: process.env.NODE_ENV === "production",
+        }),
         max: 12,
         connectionTimeoutMillis: 10000,
         idleTimeoutMillis: 30000,

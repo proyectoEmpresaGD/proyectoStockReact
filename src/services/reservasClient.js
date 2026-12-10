@@ -16,8 +16,9 @@ const handleResponse = async (response) => {
 };
 
 export const reservasClient = {
-    async getReservas({ token }) {
+    async getReservas({ token, signal }) {
         const response = await fetch(`${API_BASE_URL}/api/reservas`, {
+            signal,
             headers: getAuthHeaders(token),
         });
 
@@ -69,10 +70,11 @@ export const reservasClient = {
         return handleResponse(response);
     },
 
-    getReservasActivasNuevas: async ({ token, afterId }) => {
+    getReservasActivasNuevas: async ({ token, afterId, signal }) => {
         const response = await fetch(
             `${API_BASE_URL}/api/reservas/activas/nuevas?afterId=${afterId}`,
             {
+                signal,
                 headers: {
                     Authorization: `Bearer ${token}`,
                 },

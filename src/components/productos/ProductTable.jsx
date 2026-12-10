@@ -1,6 +1,7 @@
 import { getActiveLocale } from '../../i18n/locale.js';
+import { translateCurrent } from '../../i18n/translations.js';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 const ProductTable = ({ products, fetchProductLots }) => {
     const [lotsByCode, setLotsByCode] = useState({});
@@ -249,13 +250,13 @@ const ProductTable = ({ products, fetchProductLots }) => {
 
                 {stockReservado > 0 && (
                     <div className="mt-2 w-full space-y-1">
-                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-2 py-1 text-center text-xs font-bold text-amber-700">
+                        <div className="cjm-stock-reserved rounded-xl border px-2 py-1 text-center text-xs font-bold">
                             <TranslatedText>Reservado:</TranslatedText> {stockReservado.toFixed(2)}{" "}
                             {stockUnitLabel(product, stockReservado)}
                         </div>
 
                         {stockTotal > 0 && (
-                            <div className="rounded-xl border border-gray-200 bg-gray-50 px-2 py-1 text-center text-xs font-semibold text-gray-600">
+                            <div className="cjm-stock-total rounded-xl border px-2 py-1 text-center text-xs font-semibold">
                                 <TranslatedText>Total real:</TranslatedText> {stockTotal.toFixed(2)}{" "}
                                 {stockUnitLabel(product, stockTotal)}
                             </div>
@@ -274,10 +275,7 @@ const ProductTable = ({ products, fetchProductLots }) => {
             error: null,
         };
 
-        const lots = useMemo(
-            () => (entry.data || []).map(normalizeLot),
-            [entry.data]
-        );
+        const lots = (entry.data || []).map(normalizeLot);
 
         return (
             <div className="overflow-hidden rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface-muted)] p-3.5 sm:p-4">
@@ -285,12 +283,12 @@ const ProductTable = ({ products, fetchProductLots }) => {
                     <div className="min-w-0">
                         <SectionTitle><TranslatedText>Lotes</TranslatedText></SectionTitle>
 
-                        <div className="cjm-muted mt-1 break-words text-xs">
+                        <div className="cjm-muted mt-1 break-words text-xs" role="status">
                             {entry.status === "loading"
-                                ? "Cargando lotes…"
+                                ? translateCurrent("Cargando lotes…")
                                 : entry.status === "error"
-                                    ? "No se pudieron cargar los lotes"
-                                    : `${lots.length} ${lotsCountLabel(p, lots.length)}`}
+                                    ? translateCurrent("No se pudieron cargar los lotes")
+                                     : entry.status === "idle" ? translateCurrent("Pendiente de consulta") : `${lots.length} ${translateCurrent(lotsCountLabel(p, lots.length))}`}
                         </div>
                     </div>
 
@@ -299,21 +297,12 @@ const ProductTable = ({ products, fetchProductLots }) => {
                             type="button"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                inflightRef.current.delete(cod);
-                                setLotsByCode((prev) => ({
-                                    ...prev,
-                                    [cod]: {
-                                        status: "idle",
-                                        data: [],
-                                        error: null,
-                                    },
-                                }));
                                 ensureLotsLoaded(p);
                             }}
                             className={[
                                 "shrink-0 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ring-inset transition",
                                 entry.status === "error"
-                                    ? "bg-red-50 text-red-700 ring-red-200 hover:bg-red-100"
+                                    ? "cjm-stock-lot-error"
                                     : "bg-[var(--cjm-surface)] text-[var(--cjm-text)] ring-[var(--cjm-border)] hover:bg-[var(--cjm-surface-muted)]",
                             ].join(" ")}
                         >
@@ -330,11 +319,8 @@ const ProductTable = ({ products, fetchProductLots }) => {
                 )}
 
                 {entry.status === "error" && (
-                    <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 break-words">
+                    <div role="alert" className="cjm-stock-lot-error mt-3 rounded-xl border p-3 text-sm break-words">
                         <TranslatedText>No se han podido cargar los lotes.</TranslatedText>
-                        <div className="mt-1 text-xs text-red-700 break-words">
-                            {entry.error || "—"}
-                        </div>
                     </div>
                 )}
 
@@ -346,7 +332,7 @@ const ProductTable = ({ products, fetchProductLots }) => {
                             </div>
                         ) : (
                             <>
-                                <div className="mt-3 space-y-2 max-h-64 md:max-h-80 overflow-y-auto pr-1">
+                                <div className="cjm-stock-lot-scroll mt-3 space-y-2 max-h-64 md:max-h-80 overflow-y-auto pr-1" tabIndex={0} role="region" aria-label={`${translateCurrent("Lotes")} ${cod}`}>
                                     {lots.map((l) => {
                                         const stockReservado = parseFloat(l.stockreservado || 0);
                                         const stockTotal = parseFloat(l.stocktotal || 0);
@@ -362,7 +348,7 @@ const ProductTable = ({ products, fetchProductLots }) => {
                                                 ].join(" ")}
                                             >
                                                 <div className="min-w-0 flex-1">
-                                                    <div className="truncate text-sm font-semibold app-text md:text-base">
+                                                    <div className="break-words text-sm font-semibold app-text md:text-base">
                                                         {l.code}
                                                     </div>
 
@@ -371,7 +357,7 @@ const ProductTable = ({ products, fetchProductLots }) => {
                                                     </div>
 
                                                     {stockReservado > 0 && (
-                                                        <div className="mt-1 inline-flex rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
+                                                        <div className="cjm-stock-reserved mt-1 inline-flex rounded-lg border px-2 py-1 text-xs font-bold">
                                                             <TranslatedText>Reservado:</TranslatedText> {stockReservado.toFixed(2)}{" "}
                                                             {qtyUnitForLotRow(p, stockReservado)}
                                                         </div>
@@ -514,41 +500,44 @@ const ProductTable = ({ products, fetchProductLots }) => {
         );
     };
 
-    const ProductCard = ({ p }) => (
-        <article className="cjm-card overflow-hidden rounded-3xl">
-            <div className="p-4 sm:p-5 md:p-6">
+    const renderProductCard = (p, key) => (
+        <article key={key} className="cjm-card cjm-stock-product-card overflow-hidden rounded-3xl">
+            <div className="cjm-stock-product-hero p-4 sm:p-5 md:p-6">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
                         <div className="cjm-brand-chip px-3 py-1 text-xs font-semibold">
                             <TranslatedText>Producto</TranslatedText>
                         </div>
 
-                        <div className="mt-3 break-words text-lg font-semibold leading-snug app-text md:text-xl">
+                        <h2 className="mt-3 break-words text-lg font-semibold leading-snug app-text md:text-xl">
                             {p?.desprodu ?? "—"}
-                        </div>
+                        </h2>
+                        {p?.codprodu != null && String(p.codprodu).trim() !== '' && (
+                            <p className="cjm-muted mt-1 text-xs font-medium">
+                                <TranslatedText>Ref.</TranslatedText> {p.codprodu}
+                            </p>
+                        )}
                     </div>
 
                     <div className="w-full sm:w-auto">
-                        <StockBox value={p?.stockactual} product={p} />
+                        {StockBox({ value: p?.stockactual, product: p })}
                     </div>
                 </div>
             </div>
 
-            <div className="space-y-4 px-4 pb-5 sm:px-5 md:px-6 md:pb-6">
-                <LotsBox p={p} />
-                <StatusBox p={p} />
-                <AvailabilityBox p={p} />
+            <div className="cjm-stock-card-sections space-y-4 px-4 pb-5 sm:px-5 md:px-6 md:pb-6">
+                <div className="cjm-stock-card-status">{StatusBox({ p })}</div>
+                <div className="cjm-stock-card-availability">{AvailabilityBox({ p })}</div>
+                <div className="cjm-stock-card-lots">{LotsBox({ p })}</div>
             </div>
         </article>
     );
 
     return (
         <div className="w-full">
-            <div className="space-y-4 sm:space-y-5 lg:max-h-[75vh] lg:overflow-y-auto lg:pr-1">
+            <div className="cjm-stock-card-list space-y-4 sm:space-y-5 lg:max-h-[75vh] lg:overflow-y-auto lg:pr-1">
                 {products?.length ? (
-                    products.map((p) => (
-                        <ProductCard key={String(p?.codprodu ?? Math.random())} p={p} />
-                    ))
+                    products.map((p, index) => renderProductCard(p, String(p?.codprodu ?? index)))
                 ) : (
                     <div className="cjm-empty-state py-10 sm:py-14">
                         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--cjm-primary-border)] bg-[var(--cjm-primary-soft)] text-xl text-[var(--cjm-primary-deep)]">⌕</div>

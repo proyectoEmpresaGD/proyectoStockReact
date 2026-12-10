@@ -61,7 +61,7 @@ export const AVAILABLE_ROUTES = [
         label: 'Carteles producto almacen'
     },
     { path: '/gestionusuarios', label: 'Gestión de usuarios', individualAccess: false, accessNote: 'Solo administradores' },
-    { path: '/perfilusuario', label: 'Perfil usuario' },
+    { path: '/perfilusuario', label: 'Perfil usuario', individualAccess: false, showInPermissionEditor: false },
     { path: '/fichar', label: 'Fichar', individualAccess: false, showInPermissionEditor: false, fallback: false, accessNote: 'Se controla desde Registro de jornada' },
     { path: '/rrhh/jornada', label: 'RRHH registro de jornada' },
     { path: '/rrhh/vacaciones', label: 'RRHH vacaciones', individualAccess: false, fallback: false, accessNote: 'Se gestiona desde el módulo de Vacaciones' }
@@ -465,6 +465,11 @@ export const userCanAccessRoute = (roleName, path, routeAccess = {}) => {
     if (normalizedRoleName === 'admin') return true;
 
     const normalizedPath = normalizePath(path);
+    // El perfil propio pertenece a toda sesión autenticada, también con roles
+    // personalizados aún sin hidratar o con denegaciones históricas de rutas.
+    // La autenticación y el aislamiento del perfil se aplican en ProtectedRoute
+    // y en /api/auth/me; aquí nunca se habilitan perfiles de terceros.
+    if (normalizedPath === '/perfilusuario' || normalizedPath.startsWith('/perfilusuario/')) return true;
     if (['/informes', '/informes-comerciales', '/centro-informes'].some(route => normalizedPath === route || normalizedPath.startsWith(`${route}/`))) return false;
     if (normalizedPath === '/gastos-pruebas' || normalizedPath.startsWith('/gastos-pruebas/')) return false;
 

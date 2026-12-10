@@ -1,5 +1,6 @@
 /** Curated UI translations from audit by module. Business records are never translated. */
 export const additionalEnglish = Object.freeze({
+  "Secciones de facturación": "Billing sections",
   "ticket_medio_por_cliente": "Revenue per customer",
   "ticket_medio_por_factura": "Average invoice value",
   "Facturación / clientes": "Revenue / customers",

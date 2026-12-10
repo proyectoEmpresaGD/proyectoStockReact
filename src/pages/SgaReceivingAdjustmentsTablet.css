@@ -28,3 +28,22 @@
  .sga-w-page .sga-tablet-savebar button{width:100%}
 }
 @media(prefers-reduced-motion:reduce){.sga-w-page .sga-tablet-choice,.sga-w-page .sga-tablet-savebar{transition:none!important}}
+
+/* Fase 5E: únicamente presentación del centro y asistente de demostración. */
+@media screen {
+  .sga-w-page[data-testid="sga-wizard"] :is(.sga-w-home-action, .sga-w-action-name, .sga-w-brand, .sga-w-header-side) { min-width: 0; }
+  .sga-w-page[data-testid="sga-wizard"] :is(.sga-w-action-name, .sga-w-brand, .sga-w-simulation, .sga-w-operator, .sga-ops-hero, .sga-w-error) { overflow-wrap: anywhere; }
+  .sga-w-page[data-testid="sga-wizard"] :is(.sga-w-home-action, .sga-w-tools summary, .sga-w-tools a, .sga-w-actions button, .sga-w-trail button, .sga-tablet-savebar button):focus-visible { outline: 3px solid var(--sga-accent); outline-offset: 3px; }
+  .sga-w-page[data-testid="sga-wizard"] :is(.sga-w-tools summary, .sga-w-tools a, .sga-w-trail button, .sga-tablet-savebar button) { min-height: 44px; }
+  .sga-w-page[data-testid="sga-wizard"] button:disabled { cursor: not-allowed; }
+}
+@media screen and (max-width: 540px) {
+  .sga-w-page[data-testid="sga-wizard"] .sga-w-top { flex-wrap: wrap; }
+  .sga-w-page[data-testid="sga-wizard"] .sga-w-header-side { flex-wrap: wrap; width: 100%; }
+  .sga-w-page[data-testid="sga-wizard"] .sga-w-simulation { max-width: 100%; white-space: normal; }
+  .sga-w-page[data-testid="sga-wizard"] .sga-ops-hero > span { min-width: 0; max-width: 100%; white-space: normal; }
+  .sga-w-page[data-testid="sga-wizard"] .sga-ops-workload { grid-template-columns: minmax(0, 1fr); }
+  .sga-w-page[data-testid="sga-wizard"] .sga-ops-workload > div { grid-column: auto; }
+  .sga-w-page[data-testid="sga-wizard"] .sga-w-actions { flex-wrap: wrap; }
+  .sga-w-page[data-testid="sga-wizard"] .sga-w-actions > button { min-width: 0; white-space: normal; }
+}

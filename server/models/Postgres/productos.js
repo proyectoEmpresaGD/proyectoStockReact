@@ -1,6 +1,7 @@
 
 
 import pool from '../../db/pool.js';
+import { loadProductFilterOptions } from '../../services/productFilterOptions.js';
 
 export class ProductModel {
   static async getAll({ CodFamil, CodSubFamil, limit = 20, offset = 0 }) {
@@ -130,25 +131,7 @@ export class ProductModel {
 
   static async getFilters() {
     try {
-      const { rows: brands } = await pool.query('SELECT DISTINCT codmarca FROM productos');
-      const { rows: collections } = await pool.query('SELECT DISTINCT coleccion, codmarca FROM productos');
-      const { rows: fabricTypes } = await pool.query('SELECT DISTINCT tipo FROM productos');
-      const { rows: fabricPatterns } = await pool.query('SELECT DISTINCT estilo FROM productos');
-      const { rows: martindaleValues } = await pool.query('SELECT DISTINCT martindale FROM productos');
-      const { rows: usoValues } = await pool.query('SELECT DISTINCT uso FROM productos');
-      const { rows: colors } = await pool.query('SELECT DISTINCT colorprincipal FROM productos');
-      const { rows: tonalidades } = await pool.query('SELECT DISTINCT tonalidad FROM productos');
-
-      return {
-        brands: brands.map(b => b.codmarca),
-        collections: collections.map(c => c.coleccion),
-        fabricTypes: fabricTypes.map(f => f.tipo),
-        fabricPatterns: fabricPatterns.map(f => f.estilo),
-        martindaleValues: martindaleValues.map(m => m.martindale),
-        usoValues: usoValues.map(u => u.uso),
-        colors: colors.map(c => c.colorprincipal),
-        tonalidades: tonalidades.map(t => t.tonalidad)
-      };
+      return await loadProductFilterOptions(pool);
     } catch (error) {
       console.error('Error fetching filters:', error);
       throw new Error('Error fetching filters');

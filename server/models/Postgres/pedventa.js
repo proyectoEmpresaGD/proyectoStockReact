@@ -1,6 +1,7 @@
 
 
 import pool from '../../db/pool.js';
+import { buildVisibleOrdersQuery } from '../../utils/orderVisibility.js';
 import { buildOrderHInvoiceExclusionSql } from '../../utils/clientInvoiceSeriesAccess.js';
 
 export class PedVentaModel {
@@ -10,14 +11,17 @@ export class PedVentaModel {
     }
 
 
-    static async getAll() {
-        const { rows } = await pool.query(`
-            SELECT DISTINCT npedventa
-            FROM pedventa
-        `);
+    static async getAll(access) {
+        const { text, params } = buildVisibleOrdersQuery(access);
+        const { rows } = await pool.query(text, params);
         return rows;
     }
 
+    static async getCount(access) {
+        const { text, params } = buildVisibleOrdersQuery({ ...access, countOnly: true });
+        const { rows } = await pool.query(text, params);
+        return rows[0].total;
+    }
 
     // Ejemplo de modificación en el modelo
     static async getByClient({ codclien, ejercicio, canViewHInvoices = false }) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive, ArrowRight, BookOpen, Boxes, CheckCircle2, Download, Factory, HelpCircle,
@@ -8,6 +8,10 @@ import { useAuthContext } from '../Auth/AuthContext.jsx';
 import { userCanAccessRoute } from '../utils/roleAccessConfig.js';
 import PageShell from '../common/PageShell.jsx';
 import PageHeader from '../common/PageHeader.jsx';
+import EmptyState from '../common/EmptyState.jsx';
+import { QueryLoading, QueryError } from '../common/QueryState.jsx';
+import { assertReportFile } from '../utils/reportDownload.js';
+import TranslatedText from '../i18n/TranslatedText.jsx';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const CATEGORIES = [
@@ -53,7 +57,7 @@ function StatusBadge({ item }) {
 
 function Quantity({ icon: Icon, label, value, note, emphasis = false }) {
   return (
-    <div className={`min-w-0 rounded-xl p-3 ${emphasis ? 'bg-[var(--cjm-primary-soft)]' : 'bg-[var(--cjm-surface-muted)]'}`}>
+    <div className={`cjm-catalog-quantity min-w-0 rounded-xl p-3 ${emphasis ? 'bg-[var(--cjm-primary-soft)]' : 'bg-[var(--cjm-surface-muted)]'}`}>
       <div className="flex items-center gap-1.5 text-xs text-[var(--cjm-muted)]"><Icon size={15} aria-hidden="true" />{label}</div>
       <p className={`mt-1 text-xl font-extrabold tabular-nums ${emphasis ? 'text-[var(--cjm-primary-deep)]' : 'app-text'}`}>{value === null || value === undefined ? '—' : fmt(value)}</p>
       {note && <p className="mt-1 text-[11px] text-[var(--cjm-muted)]">{note}</p>}
@@ -63,7 +67,7 @@ function Quantity({ icon: Icon, label, value, note, emphasis = false }) {
 
 function CatalogCard({ item, canViewStock }) {
   return (
-    <article className="flex min-w-0 flex-col rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5">
+    <article className="cjm-catalog-card flex min-w-0 flex-col rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-lg bg-[var(--cjm-primary-soft)] px-2 py-1 text-[11px] font-bold text-[var(--cjm-primary-deep)]">{categoryLabel(item.categoria)}</span>
         <StatusBadge item={item} />
@@ -75,7 +79,7 @@ function CatalogCard({ item, canViewStock }) {
         {item.codmarca && <span>Marca: {brandLabel(item.codmarca)}</span>}
         {item.coleccion && <span className="truncate" title={item.coleccion}>{item.coleccion}</span>}
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="cjm-catalog-quantities mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Quantity icon={Boxes} label="En stock" value={item.stock_registrado ? item.stockactual : null} emphasis />
         <Quantity icon={Factory} label="Por fabricar" value={item.fabricacion_registrada ? item.canpenfabri : null} />
         <Quantity icon={PackageCheck} label="Por servir" value={item.stock_registrado ? item.canpenservir : null} />
@@ -84,7 +88,7 @@ function CatalogCard({ item, canViewStock }) {
       {item.obsoleto && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"><strong>Obsoleto:</strong> se agotará el stock existente y no se volverá a fabricar, salvo petición expresa.</p>}
       <div className="mt-auto pt-4">
         {canViewStock ? (
-          <Link to={`/stock?buscar=${encodeURIComponent(item.codprodu)}`} className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--cjm-primary-deep)] hover:underline">Ver producto en Stock <ArrowRight size={16} /></Link>
+          <Link to={`/stock?buscar=${encodeURIComponent(item.codprodu)}`} className="cjm-catalog-stock-link inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--cjm-primary-deep)] hover:underline">Ver producto en Stock <ArrowRight size={16} /></Link>
         ) : <span className="text-xs text-[var(--cjm-muted)]">Consulta de catálogo · Solo lectura</span>}
       </div>
     </article>
@@ -93,9 +97,9 @@ function CatalogCard({ item, canViewStock }) {
 
 function Summary({ icon: Icon, label, value, onClick, active }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={active} className={`flex min-w-0 items-center gap-3 rounded-2xl border p-3 text-left transition-colors hover:border-[var(--cjm-primary-border)] sm:p-4 ${active ? 'border-[var(--cjm-primary-border)] bg-[var(--cjm-primary-soft)]' : 'border-[var(--cjm-border)] bg-[var(--cjm-surface)]'}`}>
+    <button type="button" onClick={onClick} aria-pressed={active} className={`cjm-catalog-summary flex min-w-0 items-center gap-3 rounded-2xl border p-3 text-left transition-colors hover:border-[var(--cjm-primary-border)] sm:p-4 ${active ? 'border-[var(--cjm-primary-border)] bg-[var(--cjm-primary-soft)]' : 'border-[var(--cjm-border)] bg-[var(--cjm-surface)]'}`}>
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)]"><Icon size={19} /></span>
-      <span className="min-w-0"><span className="block text-xs text-[var(--cjm-muted)]">{label}</span><span className="block text-xl font-extrabold tabular-nums app-text">{fmt(value)}</span></span>
+      <span className="min-w-0"><span className="block text-xs text-[var(--cjm-muted)]">{label}</span><span className="block text-xl font-extrabold tabular-nums app-text">{value == null ? '—' : fmt(value)}</span></span>
     </button>
   );
 }
@@ -117,6 +121,11 @@ export default function CatalogosPage() {
   const [incluirObsoletos, setIncluirObsoletos] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const exportRequest = useRef(null);
+  useEffect(() => {
+    setExporting(false);
+    return () => { exportRequest.current?.abort(); exportRequest.current = null; };
+  }, [token]);
   const canViewStock = userCanAccessRoute(String(user?.role || '').toLowerCase(), '/stock', user?.route_access);
 
   useEffect(() => {
@@ -142,14 +151,15 @@ export default function CatalogosPage() {
       cache: 'no-store',
     })
       .then(async (response) => {
-        const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(response.status === 403 ? 'No tienes permiso para consultar Catálogos.' : payload.message || 'No se han podido cargar los catálogos.');
+          throw new Error(response.status === 403 ? 'No tienes permiso para consultar Catálogos.' : 'No se han podido cargar los catálogos.');
         }
+        const payload = await response.json();
+        if (!payload || !Array.isArray(payload.articulos) || !payload.estadisticas || typeof payload.estadisticas !== 'object') throw new Error('Respuesta inválida');
         return payload;
       })
-      .then((payload) => setResult(payload))
-      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message || 'No se pudo completar la consulta.'); })
+      .then((payload) => { if (!controller.signal.aborted) setResult(payload); })
+      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message === 'No tienes permiso para consultar Catálogos.' ? reason.message : 'No se han podido cargar los catálogos.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [token, tipo, estado, marca, busquedaAplicada, pagina, recarga]);
@@ -171,11 +181,13 @@ export default function CatalogosPage() {
   };
 
   const exportarExcel = async () => {
-    if (exporting) return;
+    if (exportRequest.current || !token) return;
     if (estado === 'obsoletos' && !incluirObsoletos) {
       setExportError('Tienes activo el filtro «Obsoletos». Marca «Incluir obsoletos» o cambia ese filtro.');
       return;
     }
+    const controller = new AbortController();
+    exportRequest.current = controller;
     setExporting(true);
     setExportError('');
     try {
@@ -189,6 +201,7 @@ export default function CatalogosPage() {
       const response = await fetch(`${API_BASE}/api/catalogos/exportar?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
         credentials: 'include',
+        signal: controller.signal,
         cache: 'no-store',
       });
       if (!response.ok) {
@@ -198,7 +211,8 @@ export default function CatalogosPage() {
           : payload.message || 'No se ha podido generar el archivo Excel.');
       }
       const blob = await response.blob();
-      if (!blob.size) throw new Error('El archivo Excel se ha recibido vacío.');
+      await assertReportFile(blob, 'xlsx');
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -208,9 +222,12 @@ export default function CatalogosPage() {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (reason) {
-      setExportError(reason.message || 'No se ha podido completar la exportación.');
+      if (!controller.signal.aborted) setExportError(reason.message || 'No se ha podido completar la exportación.');
     } finally {
-      setExporting(false);
+      if (exportRequest.current === controller) {
+        exportRequest.current = null;
+        setExporting(false);
+      }
     }
   };
 
@@ -221,7 +238,7 @@ export default function CatalogosPage() {
   const clearFilters = () => { setTipo('todos'); setEstado('todos'); setMarca(''); setBuscar(''); setBusquedaAplicada(''); setPagina(1); };
 
   return (
-    <PageShell maxWidth="max-w-7xl">
+    <PageShell maxWidth="max-w-7xl" className="cjm-catalogos">
       <PageHeader eyebrow="Productos · Inventario de muestrarios" title="Catálogos" icon={BookOpen}
         description="Libros, perchas y Carré Game. Consulta el stock, lo que hay por fabricar, por servir y por recibir."
         actions={<div className="flex flex-wrap items-center gap-2">
@@ -273,16 +290,16 @@ export default function CatalogosPage() {
         <div className="flex gap-2"><Info size={19} className="mt-0.5 shrink-0" /><p><strong>¿Qué significa obsoleto?</strong> Es un artículo que ya no se fabricará. Puedes utilizar las existencias que queden, pero cuando llegue a 0 no se volverá a fabricar, <strong>salvo petición expresa</strong>.</p></div>
       </div>
 
-      <div className="mb-6 grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <Summary icon={Boxes} label="Artículos" value={stats.total} onClick={() => changeStatus('todos')} active={estado === 'todos'} />
-        <Summary icon={CheckCircle2} label="Con stock" value={stats.disponibles} onClick={() => changeStatus('disponibles')} active={estado === 'disponibles'} />
-        <Summary icon={Factory} label="Por fabricar" value={stats.fabricacion} onClick={() => changeStatus('fabricacion')} active={estado === 'fabricacion'} />
-        <Summary icon={PackageCheck} label="Por servir" value={stats.servir} onClick={() => changeStatus('servir')} active={estado === 'servir'} />
+      <div className="cjm-catalog-summaries mb-6 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Summary icon={Boxes} label="Artículos" value={error || loading ? null : stats.total} onClick={() => changeStatus('todos')} active={estado === 'todos'} />
+        <Summary icon={CheckCircle2} label="Con stock" value={error || loading ? null : stats.disponibles} onClick={() => changeStatus('disponibles')} active={estado === 'disponibles'} />
+        <Summary icon={Factory} label="Por fabricar" value={error || loading ? null : stats.fabricacion} onClick={() => changeStatus('fabricacion')} active={estado === 'fabricacion'} />
+        <Summary icon={PackageCheck} label="Por servir" value={error || loading ? null : stats.servir} onClick={() => changeStatus('servir')} active={estado === 'servir'} />
       </div>
 
-      <div className="mb-5 rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-3 sm:p-4">
+      <div className="cjm-catalog-toolbar mb-5 rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-3 sm:p-4">
         <div className="mb-2 text-sm font-bold app-text" id="catalogos-tipo-label">Filtrar fichas por tipo de artículo</div>
-        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="catalogos-tipo-label">
+        <div className="cjm-catalog-categories flex flex-wrap gap-2" role="group" aria-labelledby="catalogos-tipo-label">
           {CATEGORIES.map(({ value, label, icon: Icon }) => (
             <button key={value} type="button" onClick={() => { setTipo(value); setPagina(1); }} aria-pressed={tipo === value}
               className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition ${tipo === value ? 'bg-[var(--cjm-primary)] text-white' : 'bg-[var(--cjm-surface-muted)] app-text hover:bg-[var(--cjm-primary-soft)]'}`}>
@@ -291,39 +308,39 @@ export default function CatalogosPage() {
           ))}
         </div>
         <p className="mt-2 text-xs text-[var(--cjm-muted)]">Solo se muestran libros, perchas y Carré Game.</p>
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_180px_220px]">
+        <div className="cjm-catalog-filter-grid mt-4 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_180px_220px]">
           <label className="relative block">
             <span className="sr-only">Buscar artículo por descripción, código o colección</span>
             <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--cjm-muted)]" />
-            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar libro, percha, referencia…" maxLength={120}
+            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar libro, percha, referencia…" maxLength={120} aria-label="Buscar artículo por descripción, código o colección"
               className="cjm-input w-full rounded-xl py-2.5 pl-10 pr-9 text-sm" />
             {buscar && <button type="button" aria-label="Limpiar búsqueda" onClick={() => setBuscar('')} className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--cjm-muted)]"><X size={17}/></button>}
           </label>
-          <label className="block"><span className="sr-only">Filtrar por marca</span><select className="cjm-input w-full rounded-xl px-3 py-2.5 text-sm" value={marca} onChange={(e) => { setMarca(e.target.value); setPagina(1); }}><option value="">Todas las marcas</option>{BRAND_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label className="relative block"><SlidersHorizontal size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--cjm-muted)]"/><span className="sr-only">Filtrar por disponibilidad</span><select className="cjm-input w-full rounded-xl py-2.5 pl-9 pr-3 text-sm" value={estado} onChange={(e) => { setEstado(e.target.value); setPagina(1); }}>{STATUS.map((value) => <option key={value.value} value={value.value}>{value.label}</option>)}</select></label>
+          <label className="block"><span className="sr-only">Filtrar por marca</span><select aria-label="Filtrar por marca" className="cjm-input w-full rounded-xl px-3 py-2.5 text-sm" value={marca} onChange={(e) => { setMarca(e.target.value); setPagina(1); }}><option value="">Todas las marcas</option>{BRAND_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="relative block"><SlidersHorizontal size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--cjm-muted)]"/><span className="sr-only">Filtrar por disponibilidad</span><select aria-label="Filtrar por disponibilidad" className="cjm-input w-full rounded-xl py-2.5 pl-9 pr-3 text-sm" value={estado} onChange={(e) => { setEstado(e.target.value); setPagina(1); }}>{STATUS.map((value) => <option key={value.value} value={value.value}>{value.label}</option>)}</select></label>
         </div>
       </div>
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-[var(--cjm-muted)]" aria-live="polite"><strong className="app-text">{fmt(stats.total)}</strong> artículos {loading ? '· Actualizando…' : ''} · Stock: almacén 00 · Fabricación: todos los almacenes</p>
+        <p className="text-sm text-[var(--cjm-muted)]" aria-live="polite"><strong className="app-text">{error || loading ? '—' : fmt(stats.total)}</strong> artículos {loading ? '· Actualizando…' : ''} · Stock: almacén 00 · Fabricación: todos los almacenes</p>
         <div className="flex items-center gap-3">
-          {stats.obsoletos > 0 && <button type="button" onClick={() => changeStatus('obsoletos')} className="text-xs font-semibold text-amber-700 hover:underline dark:text-amber-200">{fmt(stats.obsoletos)} obsoletos</button>}
+          {!error && !loading && stats.obsoletos > 0 && <button type="button" onClick={() => changeStatus('obsoletos')} className="text-xs font-semibold text-amber-700 hover:underline dark:text-amber-200">{fmt(stats.obsoletos)} obsoletos</button>}
           {(tipo !== 'todos' || estado !== 'todos' || marca || buscar) && <button type="button" onClick={clearFilters} className="text-xs font-semibold text-[var(--cjm-primary-deep)] hover:underline">Limpiar filtros</button>}
         </div>
       </div>
 
-      {error && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800"><span>{error}</span><button type="button" onClick={refresh} className="font-bold underline">Reintentar</button></div>}
+      {error && <QueryError message={error} onRetry={refresh} busy={loading} />}
 
-      {!error && !loading && articulos.length === 0 && <div className="rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] px-6 py-14 text-center"><Search size={32} className="mx-auto text-[var(--cjm-muted)]"/><h2 className="mt-3 font-semibold app-text">No hay artículos con estos filtros</h2><p className="mt-1 text-sm text-[var(--cjm-muted)]">Prueba a buscar otro nombre o mostrar todas las categorías.</p><button type="button" onClick={clearFilters} className="mt-4 rounded-xl bg-[var(--cjm-primary)] px-4 py-2 font-semibold text-white">Ver todos los catálogos</button></div>}
+      {!error && !loading && articulos.length === 0 && <EmptyState icon={Search} title={<TranslatedText>No hay artículos con estos filtros</TranslatedText>} description={<TranslatedText>Prueba a buscar otro nombre o mostrar todas las categorías.</TranslatedText>} action={<button type="button" onClick={clearFilters} className="cjm-primary-button"><TranslatedText>Ver todos los catálogos</TranslatedText></button>} />}
 
       {(!error && (articulos.length > 0 || loading)) && (
-        <div className={`grid grid-cols-1 gap-3 xl:grid-cols-2 ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
-          {loading && articulos.length === 0 ? <div role="status" className="col-span-full py-16 text-center text-sm text-[var(--cjm-muted)]">Consultando los catálogos…</div> : articulos.map((item) => <CatalogCard key={item.codprodu} item={item} canViewStock={canViewStock} />)}
+        <div className={`cjm-catalog-results grid grid-cols-1 gap-3 xl:grid-cols-2 ${loading ? 'opacity-60' : ''}`} aria-busy={loading && articulos.length > 0}>
+          {loading && articulos.length === 0 ? <div className="col-span-full"><QueryLoading message="Consultando los catálogos…" /></div> : articulos.map((item) => <CatalogCard key={item.codprodu} item={item} canViewStock={canViewStock} />)}
         </div>
       )}
 
       {!error && totalPaginas > 1 && (
-        <nav className="mt-6 flex items-center justify-center gap-4" aria-label="Paginación de catálogos">
+        <nav className="mt-6 flex flex-wrap items-center justify-center gap-4" aria-label="Paginación de catálogos">
           <button type="button" disabled={pagina === 1 || loading} onClick={() => setPagina((current) => Math.max(1, current - 1))} className="rounded-xl border border-[var(--cjm-border)] px-4 py-2 text-sm font-semibold app-text disabled:opacity-40">Anterior</button>
           <span className="text-sm text-[var(--cjm-muted)]">Página {pagina} de {totalPaginas}</span>
           <button type="button" disabled={pagina === totalPaginas || loading} onClick={() => setPagina((current) => Math.min(totalPaginas, current + 1))} className="rounded-xl border border-[var(--cjm-border)] px-4 py-2 text-sm font-semibold app-text disabled:opacity-40">Siguiente</button>

@@ -112,56 +112,80 @@ const addCodclienFilter = ({ queryText, params, codclien, tableAlias = '' }) => 
     return queryText;
 };
 
+// Un solo constructor para filtros de cartera, ubicación y búsqueda.
+// La lista, el total y la ordenación deben representar el mismo conjunto.
+const buildClientWhere = ({ codpais, codprovi, query, status, codrepres, codclien }, alias = 'c') => {
+    let queryText = `WHERE ${buildActiveClientFilter(alias)}`;
+    const params = [];
+
+    queryText = addCodclienFilter({ queryText, params, codclien, tableAlias: alias });
+    queryText = addCodrepresFilter({ queryText, params, codrepres, tableAlias: alias });
+
+    if (codpais) {
+        queryText += ` AND ${alias}.codpais = $${params.length + 1}`;
+        params.push(codpais);
+    }
+    if (codprovi) {
+        queryText += ` AND ${alias}.codprovi = $${params.length + 1}`;
+        params.push(codprovi);
+    }
+    if (query) {
+        const normalizedQuery = normalizeClientSearchTerm(query);
+        queryText += ` AND (
+            ${buildNormalizedClientSearch(`${alias}.razclien`)} LIKE $${params.length + 1}
+            OR ${buildNormalizedClientSearch(`${alias}.codclien::text`)} LIKE $${params.length + 1}
+        )`;
+        params.push(`%${normalizedQuery}%`);
+    }
+    if (status) {
+        // Mantener el parámetro histórico. La compatibilidad del campo ERP
+        // debe revisarse en staging antes de ampliar sus valores admitidos.
+        queryText += ` AND ${alias}.estado = $${params.length + 1}`;
+        params.push(status);
+    }
+    return { queryText, params };
+};
+
+// Paridad con el importe mostrado previamente en el navegador: se aplican
+// descuentos positivos por línea, y cada importe negativo se limita a cero.
+const buildClientOrderAmountSql = (alias = 'p') => `GREATEST(
+    COALESCE(${alias}.importe, 0)
+    * (CASE WHEN COALESCE(${alias}.dt1, 0) > 0 THEN 1 - ${alias}.dt1 / 100 ELSE 1 END)
+    * (CASE WHEN COALESCE(${alias}.dt2, 0) > 0 THEN 1 - ${alias}.dt2 / 100 ELSE 1 END)
+    * (CASE WHEN COALESCE(${alias}.dt3, 0) > 0 THEN 1 - ${alias}.dt3 / 100 ELSE 1 END),
+    0
+)`;
+
 export class ClienteModel {
-    static async getAll({ offset, limit, codpais, codprovi, query, status, codrepres, codclien }) {
+    static async getAll({ offset, limit, codpais, codprovi, query, status, codrepres, codclien, canViewHInvoices = false }) {
         if (hasEmptyCodrepresFilter(codrepres) || hasEmptyCodclienFilter(codclien)) {
             return [];
         }
-
-        let queryText = `
-            SELECT * 
-            FROM clientes 
-            WHERE ${buildActiveClientFilter()}
+        const { queryText: whereSql, params } = buildClientWhere({ codpais, codprovi, query, status, codrepres, codclien });
+        const queryText = `
+            WITH pagina AS MATERIALIZED (
+                SELECT c.* FROM clientes c
+                ${whereSql}
+                ORDER BY c.localidad ASC NULLS LAST, c.codclien ASC
+                LIMIT $${params.length + 1}
+                OFFSET $${params.length + 2}
+            ),
+            importes_pagina AS MATERIALIZED (
+                SELECT p.codclien, SUM(${buildClientOrderAmountSql('p')}) AS total_billing
+                FROM pedventa p
+                WHERE p.codclien IN (SELECT c.codclien FROM pagina c)
+                ${canViewHInvoices ? '' : `AND ${buildOrderHInvoiceExclusionSql('p')}`}
+                GROUP BY p.codclien
+            )
+            SELECT c.*,
+                (SELECT MAX(v.fecha) FROM visitas v
+                 WHERE v.cliente_id = c.codclien AND v.estado = 'completada') AS "ultimaVisita",
+                COALESCE(importes_pagina.total_billing, 0) AS total_billing
+            FROM pagina c
+            LEFT JOIN importes_pagina ON importes_pagina.codclien = c.codclien
+            ORDER BY c.localidad ASC NULLS LAST, c.codclien ASC
         `;
-
-        const params = [];
-
-        queryText = addCodclienFilter({ queryText, params, codclien });
-        queryText = addCodrepresFilter({ queryText, params, codrepres });
-
-        if (codpais) {
-            queryText += ` AND codpais = $${params.length + 1}`;
-            params.push(codpais);
-        }
-
-        if (codprovi) {
-            queryText += ` AND codprovi = $${params.length + 1}`;
-            params.push(codprovi);
-        }
-
-        if (query) {
-            const normalizedQuery = normalizeClientSearchTerm(query);
-
-            queryText += `
-                AND ${buildNormalizedClientSearch('razclien')} LIKE $${params.length + 1}
-            `;
-
-            params.push(`%${normalizedQuery}%`);
-        }
-
-        if (status) {
-            queryText += ` AND estado = $${params.length + 1}`;
-            params.push(status);
-        }
-
-        queryText += `
-            ORDER BY localidad
-            LIMIT $${params.length + 1}
-            OFFSET $${params.length + 2}
-        `;
-
         params.push(Number(limit), Number(offset));
-
         try {
             const { rows } = await pool.query(queryText, params);
             return rows;
@@ -175,46 +199,11 @@ export class ClienteModel {
         if (hasEmptyCodrepresFilter(codrepres) || hasEmptyCodclienFilter(codclien)) {
             return 0;
         }
-
-        let queryText = `
-            SELECT COUNT(*) 
-            FROM clientes 
-            WHERE ${buildActiveClientFilter()}
-        `;
-
-        const params = [];
-
-        queryText = addCodclienFilter({ queryText, params, codclien });
-        queryText = addCodrepresFilter({ queryText, params, codrepres });
-
-        if (codpais) {
-            queryText += ` AND codpais = $${params.length + 1}`;
-            params.push(codpais);
-        }
-
-        if (codprovi) {
-            queryText += ` AND codprovi = $${params.length + 1}`;
-            params.push(codprovi);
-        }
-
-        if (query) {
-            const normalizedQuery = normalizeClientSearchTerm(query);
-
-            queryText += `
-                AND ${buildNormalizedClientSearch('razclien')} LIKE $${params.length + 1}
-            `;
-
-            params.push(`%${normalizedQuery}%`);
-        }
-
-        if (status) {
-            queryText += ` AND estado = $${params.length + 1}`;
-            params.push(status);
-        }
-
+        const { queryText: whereSql, params } = buildClientWhere({ codpais, codprovi, query, status, codrepres, codclien });
+        const queryText = `SELECT COUNT(*)::int AS total FROM clientes c ${whereSql}`;
         try {
             const { rows } = await pool.query(queryText, params);
-            return parseInt(rows[0].count, 10);
+            return Number(rows[0]?.total ?? rows[0]?.count ?? 0);
         } catch (error) {
             console.error('Error counting clients:', error);
             throw new Error('Error counting clients');
@@ -233,7 +222,10 @@ export class ClienteModel {
                 SELECT * 
                 FROM clientes
                 WHERE ${buildActiveClientFilter()}
-                AND ${buildNormalizedClientSearch('razclien')} LIKE $1
+                AND (
+                    ${buildNormalizedClientSearch('razclien')} LIKE $1
+                    OR ${buildNormalizedClientSearch('codclien::text')} LIKE $1
+                )
             `;
 
             const params = [`%${normalizedQuery}%`];
@@ -680,53 +672,28 @@ export class ClienteModel {
         }
     }
 
-    static async getClientsWithBilling({ limit, offset, order = 'DESC', codrepres, codclien, canViewHInvoices = false }) {
+    static async getClientsWithBilling({ limit, offset, order = 'DESC', codpais, codprovi, query, status, codrepres, codclien, canViewHInvoices = false }) {
         if (hasEmptyCodrepresFilter(codrepres) || hasEmptyCodclienFilter(codclien)) {
             return [];
         }
-
-        const allowedOrders = ['ASC', 'DESC'];
-        const safeOrder = allowedOrders.includes(String(order).toUpperCase())
-            ? String(order).toUpperCase()
-            : 'DESC';
-
-        let queryText = `
-        SELECT c.codclien, c.razclien, c.localidad, c.email,
-               COALESCE(SUM(p.importe * 
-                             (1 - COALESCE(p.dt1, 0) / 100) * 
-                             (1 - COALESCE(p.dt2, 0) / 100) * 
-                             (1 - COALESCE(p.dt3, 0) / 100)), 0) AS total_billing
-        FROM clientes c
-        LEFT JOIN pedventa p ON c.codclien = p.codclien
-            ${canViewHInvoices ? '' : `AND ${buildOrderHInvoiceExclusionSql('p')}`}
-        WHERE ${buildActiveClientFilter('c')}
-    `;
-
-        const params = [];
-
-        queryText = addCodclienFilter({
-            queryText,
-            params,
-            codclien,
-            tableAlias: 'c',
-        });
-
-        queryText = addCodrepresFilter({
-            queryText,
-            params,
-            codrepres,
-            tableAlias: 'c',
-        });
-
-        queryText += `
-        GROUP BY c.codclien, c.razclien, c.localidad, c.email
-        ORDER BY total_billing ${safeOrder}
-        LIMIT $${params.length + 1}
-        OFFSET $${params.length + 2};
-    `;
-
+        const safeOrder = ['ASC', 'DESC'].includes(String(order).toUpperCase())
+            ? String(order).toUpperCase() : 'DESC';
+        const { queryText: whereSql, params } = buildClientWhere({ codpais, codprovi, query, status, codrepres, codclien });
+        const queryText = `
+            SELECT c.codclien, c.razclien, c.localidad, c.email,
+                COALESCE(SUM(${buildClientOrderAmountSql('p')}), 0) AS total_billing,
+                (SELECT MAX(v.fecha) FROM visitas v
+                 WHERE v.cliente_id = c.codclien AND v.estado = 'completada') AS "ultimaVisita"
+            FROM clientes c
+            LEFT JOIN pedventa p ON c.codclien = p.codclien
+                ${canViewHInvoices ? '' : `AND ${buildOrderHInvoiceExclusionSql('p')}`}
+            ${whereSql}
+            GROUP BY c.codclien, c.razclien, c.localidad, c.email
+            ORDER BY total_billing ${safeOrder}, c.codclien ASC
+            LIMIT $${params.length + 1}
+            OFFSET $${params.length + 2}
+        `;
         params.push(Number(limit), Number(offset));
-
         try {
             const { rows } = await pool.query(queryText, params);
             return rows;
@@ -735,7 +702,6 @@ export class ClienteModel {
             throw new Error('Error fetching clients with billing');
         }
     }
-
 
     static async getPendingOrdersByClient({ codclien }) {
         try {

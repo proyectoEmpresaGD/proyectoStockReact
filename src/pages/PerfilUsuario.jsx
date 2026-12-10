@@ -1,5 +1,5 @@
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { AtSign, Globe2, LogOut, Mail, MonitorCog, Moon, Pencil, ShieldCheck, Sun, UserRound, X } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -27,6 +27,9 @@ export default function PerfilUsuario() {
     const { token, logout } = useAuthContext();
     const { language, setLanguage, t } = useLanguage();
     const { theme, setTheme } = useThemePreference();
+    const profileLock = useRef(false);
+    const languageLock = useRef(false);
+    const themeLock = useRef(false);
     const [savingTheme, setSavingTheme] = useState(false);
     const [savingLanguage, setSavingLanguage] = useState(false);
     const [profile, setProfile] = useState(null);
@@ -68,12 +71,13 @@ export default function PerfilUsuario() {
 
     const saveProfile = async (event) => {
         event.preventDefault();
-        if (!profile?.id || saving) return;
+        if (!profile?.id || profileLock.current) return;
         if (!form.username.trim()) {
             toast.error(t('El nombre de usuario es obligatorio.'));
             return;
         }
 
+        profileLock.current = true;
         setSaving(true);
         try {
             await axios.put(`${API_BASE}/api/auth/users/${profile.id}`, {
@@ -90,13 +94,15 @@ export default function PerfilUsuario() {
             console.error('Error al actualizar perfil:', requestError);
             toast.error(requestError?.response?.data?.error || t('No se pudo actualizar el perfil.'));
         } finally {
+            profileLock.current = false;
             setSaving(false);
         }
     };
 
     const saveLanguage = async (event) => {
         const next = event.target.value;
-        if (!profile?.id || savingLanguage || next === language) return;
+        if (!profile?.id || languageLock.current || next === language) return;
+        languageLock.current = true;
         setSavingLanguage(true);
         try {
             await axios.put(`${API_BASE}/api/auth/users/${profile.id}`, { idioma: next }, {
@@ -109,13 +115,15 @@ export default function PerfilUsuario() {
             console.error('No se pudo guardar el idioma:', requestError);
             toast.error(t('No se pudo guardar el idioma. Inténtalo de nuevo.'));
         } finally {
+            languageLock.current = false;
             setSavingLanguage(false);
         }
     };
 
     const saveTheme = async (event) => {
         const next = event.target.value;
-        if (!profile?.id || savingTheme || next === theme) return;
+        if (!profile?.id || themeLock.current || next === theme) return;
+        themeLock.current = true;
         setSavingTheme(true);
         try {
             await axios.put(`${API_BASE}/api/auth/users/${profile.id}`, { tema: next }, {
@@ -128,6 +136,7 @@ export default function PerfilUsuario() {
             console.error('No se pudo guardar el tema:', requestError);
             toast.error(t('No se pudo guardar la apariencia. Inténtalo de nuevo.'));
         } finally {
+            themeLock.current = false;
             setSavingTheme(false);
         }
     };
@@ -142,7 +151,7 @@ export default function PerfilUsuario() {
     }
 
     return (
-        <PageShell maxWidth="max-w-5xl">
+        <PageShell maxWidth="max-w-5xl" className="cjm-phase5d-profile">
             <PageHeader
                 eyebrow={t('Cuenta · Preferencias')}
                 title={t('Mi perfil')}
@@ -235,16 +244,16 @@ export default function PerfilUsuario() {
 
             {editing && profile && (
                 <div className="cjm-modal-backdrop z-[1200]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setEditing(false); }}>
-                    <form className="cjm-modal sm:max-w-xl" onSubmit={saveProfile} aria-labelledby="edit-profile-title">
+                    <form role="dialog" aria-modal="true" aria-busy={saving} className="cjm-modal sm:max-w-xl" onSubmit={saveProfile} aria-labelledby="edit-profile-title">
                         <header className="cjm-modal-header flex items-start justify-between gap-4 border-b px-5 py-4 sm:px-6">
                             <div><p className="cjm-kicker">{t('Información personal')}</p><h2 id="edit-profile-title" className="mt-1 text-xl font-semibold app-text">{t('Editar perfil')}</h2></div>
                             <button type="button" onClick={() => setEditing(false)} disabled={saving} className="cjm-icon-button flex h-10 w-10 items-center justify-center rounded-xl" aria-label={t('Cerrar')}><X className="h-5 w-5" /></button>
                         </header>
-                        <div className="cjm-modal-body space-y-4 px-5 py-5 sm:px-6">
+                        <fieldset disabled={saving} className="cjm-modal-body min-w-0 border-0 space-y-4 px-5 py-5 sm:px-6">
                             <label><span className="cjm-control-label">{t('Nombre')}</span><input className="cjm-input min-h-11 rounded-xl px-3 py-2.5" value={form.nombre} onChange={(event) => setForm((current) => ({ ...current, nombre: event.target.value }))} /></label>
                             <label><span className="cjm-control-label">{t('Usuario')}</span><input className="cjm-input min-h-11 rounded-xl px-3 py-2.5" value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} required /></label>
                             <label><span className="cjm-control-label">{t('Correo electrónico')}</span><input type="email" className="cjm-input min-h-11 rounded-xl px-3 py-2.5" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} /></label>
-                        </div>
+                        </fieldset>
                         <footer className="cjm-modal-footer grid gap-2 border-t px-5 py-4 sm:grid-cols-2 sm:px-6">
                             <button type="button" onClick={() => setEditing(false)} disabled={saving} className="cjm-ghost-button">{t('Cancelar')}</button>
                             <button type="submit" disabled={saving} className="cjm-primary-button">{saving ? t('Guardando…') : t('Guardar cambios')}</button>

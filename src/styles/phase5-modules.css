@@ -1,0 +1,396 @@
+/* APP STOCK · Fase 5 / integración I
+ * Reservas + Entradas + Facturación; diseño aprobado:
+ * A editorial general, B operaciones intensivas, densidad equilibrada.
+ * Estilos acotados a la zona autenticada y a los tres módulos.
+ * Se conservan formularios, manejadores, permisos, tablas y exportaciones.
+ */
+
+/* RESERVAS: información priorizada; las métricas conservan su significado. */
+.cjm-design-2026 .cjm-phase5-reservas {
+  min-width: 0;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 110px;
+  border-radius: 15px;
+  padding: 1rem 1.1rem;
+  box-shadow: none;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi::after {
+  width: 3.5rem;
+  height: 3.5rem;
+  right: -1.8rem;
+  bottom: -1.8rem;
+  opacity: .6;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi > p:first-child {
+  color: var(--cjm-muted);
+  font-size: .78rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi > p:nth-child(2) {
+  color: var(--cjm-text);
+  font-size: clamp(1.45rem, 2.3vw, 1.85rem);
+  font-weight: 760;
+  line-height: 1.25;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi-success {
+  border-left: 3px solid #23835d;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi-warning {
+  border-left: 3px solid #bf802c;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi-primary {
+  border-left: 3px solid var(--cjm-primary);
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-section {
+  min-width: 0;
+  border-radius: 16px;
+  box-shadow: 0 11px 24px -29px rgba(20, 41, 65, .6);
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-section h2 {
+  color: var(--cjm-text);
+  font-size: clamp(1.05rem, 1.75vw, 1.35rem);
+  letter-spacing: -.01em;
+  line-height: 1.35;
+}
+.cjm-design-2026 .cjm-phase5-reservas .cjm-phase5-reservas-view-switch {
+  border-radius: 15px;
+  background: var(--cjm-surface-muted);
+}
+.cjm-design-2026 .cjm-phase5-reservas-view-switch button {
+  min-height: 44px;
+  color: var(--cjm-text);
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5-reservas-view-switch button[aria-pressed='true'] {
+  border-color: var(--cjm-primary-deep);
+  background: var(--cjm-primary-deep);
+  color: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5-reservas-view-switch button[aria-pressed='false'] {
+  background: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5-reservas :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--cjm-surface);
+  color: var(--cjm-text);
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5-reservas :is(input, select, textarea):focus-visible {
+  border-color: var(--cjm-primary);
+  box-shadow: 0 0 0 3px var(--cjm-primary-soft);
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-data-table {
+  font-variant-numeric: tabular-nums;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-data-table thead th {
+  font-size: .7rem;
+  font-weight: 750;
+  letter-spacing: .045em;
+  line-height: 1.4;
+}
+.cjm-design-2026 .cjm-phase5-reservas .reservas-table-wrap {
+  border-radius: 13px;
+  border: 1px solid var(--cjm-border);
+}
+
+/* ENTRADAS: consulta operativa, acciones con dianas táctiles y filtros compactos. */
+.cjm-design-2026 .cjm-phase5-entradas {
+  min-width: 0;
+}
+.cjm-design-2026 .cjm-phase5-entry-hero {
+  border-radius: 18px;
+  border-color: var(--cjm-border);
+  background: var(--cjm-surface);
+  box-shadow: none;
+}
+.cjm-design-2026 .cjm-phase5-entry-hero > .pointer-events-none {
+  display: none;
+}
+.cjm-design-2026 .cjm-phase5-entry-hero h1 {
+  color: var(--cjm-text);
+  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
+  letter-spacing: -.025em;
+  line-height: 1.2;
+}
+.cjm-design-2026 .cjm-phase5-entry-metric {
+  min-height: 98px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.cjm-design-2026 .cjm-phase5-entry-metric .tabular-nums {
+  overflow-wrap: anywhere;
+}
+.cjm-design-2026 .cjm-phase5-entry-filters {
+  border-radius: 15px;
+  background: var(--cjm-surface-muted);
+}
+.cjm-design-2026 .cjm-phase5-entry-filters :is(input, select) {
+  color: var(--cjm-text);
+}
+.cjm-design-2026 .cjm-phase5-entry-filters button[aria-pressed='true'],
+.cjm-design-2026 .cjm-phase5-entry-results button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--cjm-primary-border);
+}
+.cjm-design-2026 .cjm-phase5-entry-results {
+  min-width: 0;
+}
+.cjm-design-2026 .cjm-phase5-entry-card {
+  min-width: 0;
+  border-radius: 15px;
+  background: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5-entry-card:is(:hover, :focus-within) {
+  border-color: var(--cjm-primary-border);
+  box-shadow: 0 12px 30px -29px rgba(22, 49, 77, .65);
+}
+.cjm-design-2026 .cjm-phase5-entry-action {
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  touch-action: manipulation;
+}
+.cjm-design-2026 .cjm-phase5-entry-card .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+.cjm-design-2026 .cjm-phase5-entry-results nav button {
+  min-height: 44px;
+}
+
+/* FACTURACIÓN: lectura editorial + filtros y tablas de alta densidad sin ocultar campos. */
+.cjm-design-2026 .cjm-phase5-facturacion {
+  min-width: 0;
+}
+.cjm-design-2026 .cjm-phase5-facturacion > .cjm-panel {
+  border-radius: 18px;
+}
+.cjm-design-2026 .cjm-phase5-invoice-hero {
+  border-radius: 17px;
+  border-color: var(--cjm-border);
+  background: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5-invoice-hero h1 {
+  font-size: clamp(1.65rem, 2.8vw, 2.3rem);
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+.cjm-design-2026 .cjm-phase5-invoice-context,
+.cjm-design-2026 .cjm-phase5-invoice-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--cjm-border);
+  background: var(--cjm-surface-muted);
+  color: var(--cjm-text);
+  line-height: 1.45;
+}
+.cjm-design-2026 .cjm-phase5-invoice-filter-chip button {
+  min-height: 28px;
+  min-width: 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--cjm-muted);
+}
+.cjm-design-2026 .cjm-phase5-invoice-filters {
+  border-radius: 16px;
+  background: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5-invoice-filters :is(input, select, textarea) {
+  min-height: 44px;
+  max-width: 100%;
+}
+.cjm-design-2026 .cjm-phase5-invoice-filters .cjm-select__control {
+  min-height: 44px;
+  border-radius: 11px;
+}
+.cjm-design-2026 .cjm-phase5-invoice-tabs {
+  gap: .4rem;
+  border-bottom: 1px solid var(--cjm-border);
+  padding: .25rem .1rem .65rem;
+  scroll-padding-inline: .5rem;
+}
+.cjm-design-2026 .cjm-phase5-invoice-tabs button {
+  min-height: 44px;
+  border: 1px solid var(--cjm-border);
+  border-radius: 11px;
+  background: var(--cjm-surface);
+  color: var(--cjm-text);
+  font-weight: 650;
+  text-align: center;
+}
+.cjm-design-2026 .cjm-phase5-invoice-tabs button:hover {
+  border-color: var(--cjm-primary-border);
+}
+.cjm-design-2026 .cjm-phase5-invoice-tabs button[aria-pressed='true'] {
+  border-color: var(--cjm-primary-deep);
+  background: var(--cjm-primary-deep);
+  color: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5-facturacion .facturacion-data-table {
+  font-variant-numeric: tabular-nums;
+}
+.cjm-design-2026 .cjm-phase5-facturacion .facturacion-data-table thead th {
+  background: var(--cjm-surface-muted);
+  color: var(--cjm-muted);
+  font-size: .72rem;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.cjm-design-2026 .cjm-phase5-facturacion .facturacion-data-table td {
+  line-height: 1.5;
+}
+.cjm-design-2026 .cjm-phase5-facturacion .facturacion-data-table tbody tr:focus-within {
+  background: var(--cjm-primary-soft);
+}
+
+@media (max-width: 767px) {
+  .cjm-design-2026 .cjm-phase5-entry-hero {
+    padding: 1rem;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-filters {
+    padding: .85rem;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-filters > div:first-child {
+    align-items: stretch;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-filters > div:first-child > label {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-card {
+    padding: .9rem;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-card .cjm-phase5-entry-action {
+    flex-shrink: 0;
+  }
+  .cjm-design-2026 .cjm-phase5-invoice-hero {
+    border-radius: 14px;
+  }
+  .cjm-design-2026 .cjm-phase5-invoice-tabs {
+    margin-inline: 0;
+  }
+  .cjm-design-2026 .cjm-phase5-invoice-tabs button {
+    padding-inline: .8rem;
+  }
+  .cjm-design-2026 .cjm-phase5-reservas .reservas-kpi {
+    min-height: 98px;
+  }
+}
+
+@media (max-width: 390px) {
+  .cjm-design-2026 .cjm-phase5-entry-results > div:first-child {
+    align-items: flex-start;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-results > div:first-child > div:last-child {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .cjm-design-2026 .cjm-phase5-entry-card .cjm-phase5-entry-action {
+    min-width: 44px;
+  }
+  .cjm-design-2026 .cjm-phase5-reservas-view-switch > div:last-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cjm-design-2026 .cjm-phase5-entry-card,
+  .cjm-design-2026 .cjm-phase5-invoice-tabs button {
+    transition: none;
+  }
+}
+
+/* Fase 5F: métricas compactas y controles de reservas. */
+.cjm-design-2026 .cjm-phase5-reservas .reservas-kpi { min-width: 0; }
+.cjm-design-2026 .cjm-phase5-reservas .reservas-form-actions button { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5-reservas .reservas-data-table td { font-variant-numeric: tabular-nums; }
+@media (min-width: 360px) and (max-width: 767px) {
+  .cjm-design-2026 .cjm-phase5-reservas .cjm-phase5-reservas-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  .cjm-design-2026 .cjm-phase5-reservas .reservas-kpi { min-height: 96px; padding: .8rem; }
+}
+
+/* 5H: readable analytical cards and keyboard/touch navigation. */
+.cjm-design-2026 .cjm-phase5-facturacion .facturacion-kpi {
+  min-width: 0;
+  padding: clamp(.85rem, 2vw, 1.25rem);
+}
+.cjm-design-2026 .cjm-phase5-facturacion .facturacion-kpi .tabular-nums {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cjm-design-2026 .cjm-phase5-invoice-tabs button {
+  flex-shrink: 0;
+}
+.cjm-design-2026 .cjm-phase5-invoice-tabs button[aria-pressed='true'] {
+  background: var(--cjm-action);
+  color: var(--cjm-on-action);
+  border-color: var(--cjm-action);
+}
+.cjm-design-2026 .cjm-phase5-facturacion .cjm-query-state {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 5I: report controls, scoped to the existing hub and generators. */
+.cjm-design-2026 .cjm-reports { min-width: 0; overflow-wrap: anywhere; }
+.cjm-design-2026 .cjm-reports button[aria-pressed] { min-width: 0; min-height: 44px; }
+.cjm-design-2026 .cjm-reports button[aria-pressed="true"] {
+  background: var(--cjm-action); color: var(--cjm-on-action); border-color: var(--cjm-action);
+}
+.cjm-design-2026 .cjm-reports button[aria-pressed="true"] span { color: inherit; }
+.cjm-design-2026 .cjm-reports :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--cjm-focus); outline-offset: 3px;
+}
+.cjm-design-2026 .cjm-reports :is(input[type="date"], select) { min-width: 0; max-width: 100%; min-height: 44px; }
+
+/* Fase 5J: catálogos y equivalencias, controles táctiles y textos largos. */
+.cjm-design-2026 .cjm-catalog-card,
+.cjm-design-2026 .cjm-catalog-quantity,
+.cjm-design-2026 .cjm-equivalences .cjm-data-card,
+.cjm-design-2026 .cjm-equivalences .cjm-alert { overflow-wrap: anywhere; min-width: 0; }
+.cjm-design-2026 .cjm-catalog-stock-link,
+.cjm-design-2026 .cjm-equivalences button { min-height: 44px; }
+.cjm-design-2026 .cjm-catalog-stock-link:focus-visible,
+.cjm-design-2026 .cjm-equivalences button:focus-visible { outline: 2px solid var(--cjm-focus); outline-offset: 2px; }
+@media (max-width: 380px) {
+  .cjm-design-2026 .cjm-catalog-summary { gap: .5rem; padding: .65rem; }
+  .cjm-design-2026 .cjm-catalog-quantity { padding: .65rem; }
+  .cjm-design-2026 .cjm-equivalences .cjm-data-card dl { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Phase 5L: semantic feedback, limited to Intrastat. */
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-intrastat-danger { color: var(--cjm-danger-text); background: var(--cjm-danger-bg); border-color: var(--cjm-danger-text); overflow-wrap: anywhere; }
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-intrastat-warning { color: var(--cjm-warning-text); background: var(--cjm-warning-bg); border-color: var(--cjm-warning-text); }
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-intrastat-success { color: var(--cjm-success-text); background: var(--cjm-success-bg); border-color: var(--cjm-success-text); overflow-wrap: anywhere; }
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-intrastat-danger-text { color: var(--cjm-danger-text); }
+.cjm-design-2026 .cjm-phase5d-intrastat input:focus-visible { outline: 2px solid var(--cjm-focus); outline-offset: 2px; }
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-segmented button { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5d-intrastat input:disabled, .cjm-design-2026 .cjm-phase5d-intrastat button:disabled { cursor: not-allowed; }
+
+/* 05M: calendar and HR form controls; leave the calendar's day colours intact. */
+.cjm-design-2026 :is(.cjm-phase5m-calendar, .cjm-phase5m-manager) :is(button, input, select):focus-visible {
+  outline: 2px solid var(--cjm-focus);
+  outline-offset: 2px;
+}
+.cjm-design-2026 .cjm-phase5m-manager :is(input:not([type="checkbox"]), select, button),
+.cjm-design-2026 .cjm-phase5m-calendar > div:first-child button,
+.cjm-design-2026 .cjm-phase5m-calendar select { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5m-manager :is(input:not([type="checkbox"]), select) { min-width: 0; border-color: var(--cjm-control-border); }
+.cjm-design-2026 .cjm-phase5m-manager label { min-width: 0; overflow-wrap: anywhere; }
+.cjm-design-2026 .cjm-phase5m-calendar .rbc-event:focus-visible { outline: 2px solid #315d85; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .cjm-design-2026 .cjm-phase5m-calendar > div:first-child { padding: 1rem; }
+  .cjm-design-2026 .cjm-phase5m-manager { padding: 1rem; }
+}

@@ -850,3 +850,14 @@
   .agenda2-client-history-card { padding: .72rem; }
 }
 .agenda2-client-history-description { display: block; margin-top: .3rem; overflow: hidden; color: var(--cjm-muted); font-size: .72rem; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 5G: shared agenda and notes, without changing operational flows. */
+.agenda2-root .agenda2-filter-bar > label:focus-within { outline: 2px solid var(--cjm-primary-deep); outline-offset: 2px; }
+.agenda2-root .agenda2-reminder-card button { min-height: 44px; }
+.agenda2-root .agenda2-metric { font-variant-numeric: tabular-nums; }
+.agenda2-root .agenda2-metric span, .agenda2-root .agenda2-note-card h3 { overflow-wrap: anywhere; }
+.agenda2-root .agenda2-reminder-card strong, .agenda2-root .agenda2-reminder-card p { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 390px) {
+  .agenda2-root .agenda2-metric { padding: .65rem; gap: .45rem; flex-direction: column; align-items: flex-start; }
+  .agenda2-root .agenda2-tabs button { min-height: 44px; }
+}

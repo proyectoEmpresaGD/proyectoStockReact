@@ -1,6 +1,6 @@
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
     AiOutlineArrowRight,
     AiOutlineFile,
@@ -16,21 +16,18 @@ import { userCanAccessRoute } from '../utils/roleAccessConfig.js';
 import { canAccessSgaPreview } from '../sga/sgaPreviewAccess.js';
 import useVacationModuleAccess from '../hooks/useVacationModuleAccess.js';
 import { useLanguage } from '../i18n/LanguageContext.jsx';
+import { useHomeIndicators } from '../hooks/useHomeIndicators.js';
 
 function Home() {
-    const navigate = useNavigate();
     const { language, t } = useLanguage();
     const { token, user } = useAuthContext();
     const { canAccess: canAccessVacations } = useVacationModuleAccess();
     const rolesWithoutKpis = ['comercial', 'decoandyou'];
-    const [totalClients, setTotalClients] = useState(0);
-    const [totalProducts, setTotalProducts] = useState(0);
-    const [totalStock, setTotalStock] = useState(0);
-    const [totalOrders, setTotalOrders] = useState(0);
-    const [isLoading, setIsLoading] = useState(true);
     const shouldHideKpis = rolesWithoutKpis.includes(
         String(user?.role || '').trim().toLowerCase()
     );
+
+    const { values, isLoading, hasError, retry } = useHomeIndicators({ token, enabled: !shouldHideKpis });
 
     const username = String(user?.username || 'equipo').trim();
     const displayName = username
@@ -48,75 +45,6 @@ function Home() {
         }).format(new Date()),
         [language]
     );
-
-    useEffect(() => {
-        if (!token || shouldHideKpis) {
-            setIsLoading(false);
-            return;
-        }
-
-        fetchData();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [token, shouldHideKpis]);
-
-    const fetchData = async () => {
-        try {
-            if (!token) {
-                setIsLoading(false);
-                return;
-            }
-
-            const authHeaders = {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-            };
-
-            const ensureAuth = async (response, entityName) => {
-                if (response.status === 401) {
-                    throw new Error('No se pudo validar la petición. Comprueba la conexión e inténtalo de nuevo.');
-                }
-                if (!response.ok) throw new Error(`Error al obtener ${entityName}: ${response.status}`);
-                return response;
-            };
-
-            const clientsResponse = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/clients`, {
-                headers: authHeaders,
-            });
-            await ensureAuth(clientsResponse, 'clientes');
-            const clientsData = await clientsResponse.json();
-            setTotalClients(clientsData.total || 0);
-
-            const productsResponse = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/products`, {
-                headers: authHeaders,
-            });
-            await ensureAuth(productsResponse, 'productos');
-            const productsData = await productsResponse.json();
-            setTotalProducts(productsData.total || 0);
-
-            const stockResponse = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/stock`, {
-                headers: authHeaders,
-            });
-            await ensureAuth(stockResponse, 'stock');
-            const stockData = await stockResponse.json();
-            const totalStockValue = stockData.reduce(
-                (acc, stock) => acc + parseFloat(stock.stockactual || 0),
-                0
-            );
-            setTotalStock(totalStockValue.toFixed(2));
-
-            const ordersResponse = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/pedventa`, {
-                headers: authHeaders,
-            });
-            await ensureAuth(ordersResponse, 'pedidos');
-            const ordersData = await ordersResponse.json();
-            const uniqueOrders = new Set(ordersData.map((order) => order.npedventa));
-            setTotalOrders(uniqueOrders.size);
-        } catch (error) {
-            console.error('Error al obtener datos:', error);
-        } finally {
-            setIsLoading(false);
-        }
-    };
 
     const shortcutCards = [
         ...(userCanAccessRoute(user?.role, '/clients', user?.route_access)
@@ -137,6 +65,13 @@ function Home() {
                 icon: <AiOutlineStock size={27} />,
             }]
             : []),
+        ...[
+            { to: '/ferias', title: 'Ferias · Contactos y pedidos', eyebrow: 'Área comercial', description: 'Registra contactos y pedidos de feria.', icon: <AiOutlineTeam size={27} /> },
+            { to: '/agenda', title: 'Agenda comercial', eyebrow: 'Área comercial', description: 'Consulta visitas y seguimientos comerciales.', icon: <AiOutlineCalendar size={27} /> },
+            { to: '/reservasTejido', title: 'Reservas', eyebrow: 'Área de almacén', description: 'Consulta y gestiona reservas de tejido.', icon: <AiOutlineInbox size={27} /> },
+            { to: '/informes', title: 'Centro de informes', eyebrow: 'Gestión interna', description: 'Consulta los informes disponibles.', icon: <AiOutlineFile size={27} /> },
+        ].filter(card => userCanAccessRoute(user?.role, card.to, user?.route_access))
+            .map(card => ({ ...card, title: t(card.title), eyebrow: t(card.eyebrow), description: t(card.description) })),
         // Mientras CDI TEST no esté validado, el SGA solo admite administradores.
         // No ofrecer a Almacén un acceso que la propia pantalla rechazaría.
         ...(canAccessSgaPreview(user)
@@ -157,10 +92,10 @@ function Home() {
         ...(userCanAccessRoute(user?.role, '/rrhh/vacaciones', user?.route_access) && canAccessVacations
             ? [{
                 title: t('Vacaciones'),
-                eyebrow: ['admin', 'rrhh'].includes(String(user?.role || '').toLowerCase()) ? 'Recursos Humanos' : 'Mi calendario',
+                eyebrow: ['admin', 'rrhh'].includes(String(user?.role || '').toLowerCase()) ? t('Recursos Humanos') : t('Mi calendario'),
                 description: ['admin', 'rrhh'].includes(String(user?.role || '').toLowerCase())
-                    ? 'Gestiona solicitudes, calendario, bloqueos y límites de ocupación.'
-                    : 'Consulta tu saldo y solicita vacaciones directamente desde el calendario.',
+                    ? t('Gestiona solicitudes, calendario, bloqueos y límites de ocupación.')
+                    : t('Consulta tu saldo y solicita vacaciones directamente desde el calendario.'),
                 to: '/rrhh/vacaciones',
                 icon: <AiOutlineCalendar size={27} />,
             }]
@@ -170,84 +105,129 @@ function Home() {
     const kpis = [
         {
             label: t('Clientes'),
-            value: totalClients,
+            value: values.clients,
             helper: t('Registros disponibles'),
             icon: <AiOutlineTeam size={22} />,
         },
         {
             label: t('Productos'),
-            value: totalProducts,
+            value: values.products,
             helper: t('Referencias gestionadas'),
             icon: <AiOutlineAppstore size={22} />,
         },
         {
             label: t('Stock total'),
-            value: totalStock,
+            value: values.stock,
             helper: t('Unidades en inventario'),
             icon: <AiOutlineStock size={22} />,
         },
         {
             label: t('Pedidos'),
-            value: totalOrders,
+            value: values.orders,
             helper: t('Pedidos únicos'),
             icon: <AiOutlineFile size={22} />,
         },
     ];
 
     return (
-        <div className="cjm-page">
+        <div className="cjm-page cjm-home-page">
             <div className="mx-auto w-full max-w-7xl space-y-5 sm:space-y-6">
-                <section className="cjm-panel cjm-hero rounded-3xl px-5 py-7 sm:px-7 sm:py-8 lg:px-10 lg:py-10">
-                    <div className="relative z-10 grid gap-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+                <section className="cjm-panel cjm-hero cjm-home-hero rounded-3xl px-5 py-5 sm:px-7 sm:py-6">
+                    <div className="relative z-10 grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
                         <div>
                             <div className="cjm-brand-chip px-3 py-1.5 text-xs font-semibold">
                                 <span className="cjm-brand-dot" />
-                                Sesión activa
+                                <TranslatedText>Sesión activa</TranslatedText>
                             </div>
-                            <p className="cjm-kicker mt-6">{t('CJM Group · Panel operativo')}</p>
-                            <h1 className="mt-3 max-w-3xl text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
+                            <p className="cjm-kicker mt-3">{t('CJM Group · Panel operativo')}</p>
+                            <h1 className="cjm-home-title app-text mt-3 max-w-3xl text-3xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">
                                 {t('Bienvenido, {name}', { name: displayName })}
                             </h1>
-                            <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-500 sm:text-base">
+                            <p className="cjm-muted mt-2 max-w-2xl text-sm leading-7 sm:text-base">
                                 {t('Un punto central para gestionar clientes, productos, inventario y procesos internos con una visión clara y ordenada.')}
                             </p>
                         </div>
 
-                        <div className="rounded-2xl border border-slate-200 bg-white/75 px-4 py-3 backdrop-blur-sm lg:min-w-64">
-                            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
+                        <div className="cjm-home-date rounded-2xl border px-4 py-3 lg:min-w-64">
+                            <p className="cjm-muted text-xs font-semibold uppercase tracking-[0.16em]">
                                 <TranslatedText>Fecha de trabajo</TranslatedText>
                             </p>
-                            <p className="mt-1 text-sm font-medium capitalize text-slate-700">{currentDate}</p>
+                            <p className="app-text mt-1 text-sm font-medium capitalize">{currentDate}</p>
                         </div>
                     </div>
                 </section>
 
-                <section>
+                {!shouldHideKpis && (
+                    <section aria-labelledby="home-indicators-heading" className="cjm-panel cjm-home-kpis rounded-2xl p-4 sm:p-5 lg:p-7" aria-busy={isLoading}>
+                        <div className="mb-5 flex items-center justify-between gap-4">
+                            <div>
+                                <p className="cjm-kicker">{t('Resumen general')}</p>
+                                <h2 id="home-indicators-heading" className="app-text mt-1 text-xl font-semibold tracking-tight">
+                                    <TranslatedText>Indicadores de la aplicación</TranslatedText>
+                                </h2>
+                            </div>
+                            {token && !isLoading && !hasError && <span className="cjm-brand-chip hidden px-3 py-1.5 text-xs font-medium sm:inline-flex">
+                                <TranslatedText>Datos actuales</TranslatedText>
+                            </span>}
+                        </div>
+
+                        {isLoading && <p className="cjm-muted mb-3 text-sm">{t('Cargando indicadores…')}</p>}
+                        {hasError && (
+                            <div role="status" className="cjm-muted mb-4 flex flex-wrap items-center gap-3 text-sm">
+                                <span>{t('Algunos indicadores no están disponibles.')}</span>
+                                <button type="button" className="cjm-ghost-button" onClick={retry}>{t('Reintentar')}</button>
+                            </div>
+                        )}
+
+                        <div className="cjm-home-kpi-grid">
+                            {kpis.map((kpi) => (
+                                <article key={kpi.label} className="cjm-card cjm-home-kpi rounded-2xl p-4 sm:p-5">
+                                    <div className="flex items-start justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <p className="cjm-muted text-xs font-semibold uppercase tracking-[0.14em]">
+                                                {kpi.label}
+                                            </p>
+                                            <p className="app-text mt-2 text-3xl font-semibold tracking-tight tabular-nums">
+                                                {isLoading ? '···' : (kpi.value ?? '—')}
+                                            </p>
+                                        </div>
+                                        <span aria-hidden="true" className="cjm-icon-tile flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
+                                            {kpi.icon}
+                                        </span>
+                                    </div>
+                                    <p className="cjm-muted mt-3 text-sm">{kpi.helper}</p>
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                )}
+
+                <section aria-labelledby="home-shortcuts-heading">
                     <div className="mb-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
                         <div>
                             <p className="cjm-kicker">{t('Accesos principales')}</p>
-                            <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-                                Continúa tu trabajo
+                            <h2 id="home-shortcuts-heading" className="app-text mt-1 text-xl font-semibold tracking-tight sm:text-2xl">
+                                <TranslatedText>Continúa tu trabajo</TranslatedText>
                             </h2>
                         </div>
-                        <p className="text-sm text-slate-400">{t('Los módulos disponibles dependen de tu perfil.')}</p>
+                        <p className="cjm-muted text-sm">{t('Los módulos disponibles dependen de tu perfil.')}</p>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+                    <div className="cjm-home-shortcut-grid">
                         {shortcutCards.map((card) => {
                             const cardContent = (
                                 <>
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div className="cjm-icon-tile flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl">
+                                    <div className="flex items-start justify-between gap-3">
+                                        <div aria-hidden="true" className="cjm-icon-tile flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl">
                                             {card.icon}
                                         </div>
                                         {card.to && (
-                                            <AiOutlineArrowRight className="mt-1 text-xl text-slate-300 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-slate-500" />
+                                            <AiOutlineArrowRight aria-hidden="true" className="cjm-home-shortcut-arrow mt-1 text-xl transition-transform duration-200 group-hover:translate-x-1" />
                                         )}
                                     </div>
-                                    <p className="cjm-kicker mt-5 text-[10px]">{t(card.eyebrow)}</p>
-                                    <h3 className="mt-1.5 text-lg font-semibold text-slate-900">{t(card.title)}</h3>
-                                    <p className="mt-2 text-sm leading-6 text-slate-500">{t(card.description)}</p>
+                                    <p className="cjm-kicker mt-3 text-[10px]">{card.eyebrow}</p>
+                                    <h3 className="app-text mt-1.5 text-lg font-semibold">{card.title}</h3>
+                                    <p className="cjm-muted mt-2 text-sm leading-6">{card.description}</p>
                                 </>
                             );
 
@@ -256,7 +236,7 @@ function Home() {
                                     <Link
                                         key={card.to || card.title}
                                         to={card.to}
-                                        className="cjm-card cjm-card-interactive group rounded-3xl p-5 sm:p-6"
+                                        className="cjm-card cjm-card-interactive cjm-home-shortcut group rounded-2xl p-4 sm:p-5"
                                     >
                                         {cardContent}
                                     </Link>
@@ -264,50 +244,13 @@ function Home() {
                             }
 
                             return (
-                                <div key={card.to || card.title} className="cjm-card rounded-3xl p-5 sm:p-6">
+                                <div key={card.to || card.title} className="cjm-card cjm-home-shortcut cjm-home-shortcut--informational rounded-2xl p-4 sm:p-5">
                                     {cardContent}
                                 </div>
                             );
                         })}
                     </div>
                 </section>
-
-                {!shouldHideKpis && (
-                    <section className="cjm-panel rounded-3xl p-5 sm:p-6 lg:p-7">
-                        <div className="mb-5 flex items-center justify-between gap-4">
-                            <div>
-                                <p className="cjm-kicker">{t('Resumen general')}</p>
-                                <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-900">
-                                    <TranslatedText>Indicadores de la aplicación</TranslatedText>
-                                </h2>
-                            </div>
-                            <span className="cjm-brand-chip hidden px-3 py-1.5 text-xs font-medium sm:inline-flex">
-                                Datos actuales
-                            </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                            {kpis.map((kpi) => (
-                                <article key={kpi.label} className="cjm-card rounded-2xl p-4 sm:p-5">
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div>
-                                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-                                                {t(kpi.label)}
-                                            </p>
-                                            <p className="mt-2 text-3xl font-semibold tracking-tight text-slate-900">
-                                                {isLoading ? '···' : kpi.value}
-                                            </p>
-                                        </div>
-                                        <span className="cjm-icon-tile flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
-                                            {kpi.icon}
-                                        </span>
-                                    </div>
-                                    <p className="mt-3 text-sm text-slate-500">{t(kpi.helper)}</p>
-                                </article>
-                            ))}
-                        </div>
-                    </section>
-                )}
             </div>
         </div>
     );

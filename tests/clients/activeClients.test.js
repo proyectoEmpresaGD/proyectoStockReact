@@ -33,8 +33,9 @@ test('listado, recuento, sugerencias, búsqueda de duplicados y provincia excluy
     await Model.getByProvince({ codprovi: '28', codrepres: ['REP01'] });
 
     assert.equal(queries.length, 5);
-    for (const { sql } of queries) {
-        assert.ok(sql.includes(activeFilter()), `Falta filtro de baja normalizado en:\n${sql}`);
+    for (const [index, { sql }] of queries.entries()) {
+        const alias = index < 2 ? 'c' : 'clientes';
+        assert.ok(sql.includes(activeFilter(alias)), `Falta filtro de baja normalizado en:\n${sql}`);
         assert.doesNotMatch(sql, /COALESCE\(UPPER\(dadobaja\)/);
     }
     assert.deepEqual(queries[0].params, [['REP01'], 10, 0]);

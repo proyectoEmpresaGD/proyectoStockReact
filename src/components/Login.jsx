@@ -39,8 +39,14 @@ function Login() {
             });
 
             if (!response.ok) {
-                const responseData = await response.json();
-                throw new Error(responseData.message);
+                const responseData = await response.json().catch(() => ({}));
+                const seconds = Number(response.headers.get('Retry-After') || responseData.retryAfter);
+                if (response.status === 429) {
+                    throw new Error(Number.isFinite(seconds) && seconds > 0
+                        ? `${translateCurrent('Demasiados intentos de acceso.')} ${translateCurrent('Inténtalo de nuevo en')} ${Math.ceil(seconds)} s.`
+                        : translateCurrent('Demasiados intentos de acceso. Inténtalo más tarde.'));
+                }
+                throw new Error(responseData.message || translateCurrent('No se ha podido iniciar sesión. Inténtalo de nuevo.'));
             }
 
             const data = await response.json();

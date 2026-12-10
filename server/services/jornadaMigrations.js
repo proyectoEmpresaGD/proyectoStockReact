@@ -2,15 +2,27 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getSchemaMode } from './schemaMode.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const migrationsDir = path.join(__dirname, '../db/migrations');
 const MIGRATION_LOCK_KEY = 'cjm_jornada_migrations_v4';
+const REQUIRED_MIGRATION_FILES = [
+    '001_jornada_v1.sql',
+    '002_jornada_v2.sql',
+    '003_jornada_v3_inspeccion.sql',
+    '004_jornada_v4_asignaciones.sql',
+];
 const REQUIRED_TABLES = [
     'jornada_eventos',
     'jornada_incidencias',
+    'jornada_configuraciones',
     'jornada_correcciones',
+    'jornada_correccion_decisiones',
+    'jornada_evento_revisiones',
+    'jornada_cierres_mensuales',
+    'jornada_cierre_reaperturas',
     'jornada_auditoria',
     'jornada_politicas_registro',
     'jornada_inspeccion_exports',
@@ -149,9 +161,56 @@ export const applyJornadaMigrations = async (pool) => {
     }
 };
 
-export const ensureJornadaSchema = (pool) => {
+/**
+ * Validación de solo lectura para despliegues que separan migraciones de runtime.
+ * Comprueba tablas y checksums sin CREATE/ALTER/INSERT ni advisory locks.
+ */
+export const verifyJornadaSchema = async (pool) => {
+    if (!pool?.connect) throw new Error('El pool PostgreSQL no permite conexiones.');
+    const client = await pool.connect();
+    try {
+        await assertRequiredTables(client);
+        const filenames = (await fs.readdir(migrationsDir))
+            .filter((name) => /^\d+_jornada_.*\.sql$/i.test(name));
+        const applied = await client.query(
+            'SELECT filename, checksum FROM jornada_schema_migrations'
+        );
+        const appliedByFile = new Map(applied.rows.map((row) => [row.filename, String(row.checksum).trim()]));
+        for (const filename of filenames) {
+            const checksum = appliedByFile.get(filename);
+            const sql = await fs.readFile(path.join(migrationsDir, filename), 'utf8');
+            if (!checksum || !migrationChecksums(sql).has(checksum)) {
+                const error = new Error(`La migración ${filename} no está aplicada o su checksum es distinto.`);
+                error.code = 'JORNADA_SCHEMA_NOT_READY';
+                throw error;
+            }
+        }
+        const missingFiles = REQUIRED_MIGRATION_FILES.filter((filename) => !filenames.includes(filename));
+        if (missingFiles.length) {
+            const error = new Error(`Faltan archivos obligatorios de migración: ${missingFiles.join(', ')}.`);
+            error.code = 'JORNADA_BASE_MIGRATION_MISSING';
+            throw error;
+        }
+        // Si la base contiene una migración histórica que ya no está en el ZIP,
+        // el arranque gestionado no puede considerarse íntegro.
+        const orphanedFiles = [...appliedByFile.keys()].filter((filename) =>
+            /^\d+_jornada_.*\.sql$/i.test(filename) && !filenames.includes(filename));
+        if (orphanedFiles.length) {
+            const error = new Error(`Hay migraciones registradas sin archivo: ${orphanedFiles.join(', ')}.`);
+            error.code = 'JORNADA_SCHEMA_NOT_READY';
+            throw error;
+        }
+        return true;
+    } finally {
+        client.release();
+    }
+};
+
+export const ensureJornadaSchema = (pool, { mode = getSchemaMode() } = {}) => {
     if (!readyPromise) {
-        readyPromise = applyJornadaMigrations(pool).catch((error) => {
+        const operation = mode === 'verify' ? verifyJornadaSchema : mode === 'automatic' ? applyJornadaMigrations : null;
+        if (!operation) throw new Error('Modo de migración desconocido.');
+        readyPromise = operation(pool).catch((error) => {
             readyPromise = null;
             throw error;
         });

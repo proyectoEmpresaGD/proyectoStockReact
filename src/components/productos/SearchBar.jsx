@@ -111,7 +111,7 @@ const SearchBar = ({
             role="combobox"
             aria-expanded={suggestions.length > 0}
             aria-owns="product-search-listbox"
-            className="relative w-full"
+            className="cjm-stock-autocomplete relative w-full"
         >
             <label className="cjm-control-label" htmlFor="product-stock-search">
                 <TranslatedText>Producto o referencia</TranslatedText>
@@ -134,7 +134,7 @@ const SearchBar = ({
                         aria-autocomplete="list"
                         aria-controls="product-search-listbox"
                         aria-activedescendant={suggestions.length > 0 ? `product-search-option-${highlightedIndex}` : undefined}
-                        className="cjm-input min-h-12 rounded-xl py-3 pl-10 pr-4 uppercase"
+                        className="cjm-input cjm-stock-search-input min-h-12 rounded-xl py-3 pl-10 pr-4 uppercase"
                         placeholder="Ej. OM, DAMASCO o una referencia"
                     /></LocalizedElement>
                 </div>

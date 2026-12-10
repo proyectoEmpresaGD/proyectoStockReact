@@ -5,6 +5,8 @@ import moment from 'moment-timezone';
 import { UserModel } from '../models/Postgres/usuarios.js';
 import jwt from 'jsonwebtoken';
 import { randomBytes } from 'node:crypto';
+import { validSessionClaims } from '../services/sessionClaims.js';
+import { newSessionId, sessionRecord, matchesRefresh } from '../services/sessionCredentials.js';
 import { Client } from 'basic-ftp';
 import path from 'path';
 import { Readable } from 'stream';
@@ -12,15 +14,14 @@ import { Readable } from 'stream';
 async function withFtp(fn) {
     const client = new Client();
 
-    await client.access({
-        host: process.env.FTP_HOST,
-        port: Number(process.env.FTP_PORT) || 21,
-        user: process.env.FTP_USER,
-        password: process.env.FTP_PASS,
-        secure: process.env.FTP_SECURE === 'true',
-    });
-
     try {
+        await client.access({
+            host: process.env.FTP_HOST,
+            port: Number(process.env.FTP_PORT) || 21,
+            user: process.env.FTP_USER,
+            password: process.env.FTP_PASS,
+            secure: process.env.FTP_SECURE === 'true',
+        });
         return await fn(client);
     } finally {
         client.close();
@@ -168,9 +169,12 @@ export class AuthController {
                 return res.status(401).json({ message: 'Invalid username or password' });
             }
 
+            const sid = newSessionId();
             const token = jwt.sign(
                 {
                     id: user.id,
+                    sid,
+                    kind: 'access',
                     username: user.username,
                     role: user.role,
                     codrepre: user.codrepre,
@@ -182,13 +186,12 @@ export class AuthController {
             );
 
             const refreshToken = jwt.sign(
-                { id: user.id },
+                { id: user.id, sid, kind: 'refresh' },
                 process.env.JWT_REFRESH_SECRET,
                 { expiresIn: '7d' }
             );
 
-            await UserModel.storeRefreshToken(user.id, refreshToken);
-            await UserModel.setActiveSession(user.id, true);
+            await UserModel.storeRefreshToken(user.id, sessionRecord(sid, refreshToken));
 
             return res.json({
                 message: 'Login successful',
@@ -231,9 +234,12 @@ export class AuthController {
                 return res.status(404).json({ message: 'User not found' });
             }
 
+            const safeUser = { ...updatedUser };
+            delete safeUser.password;
+            delete safeUser.refresh_token;
             return res.json({
                 message: 'Jornada updated successfully',
-                user: updatedUser,
+                user: safeUser,
             });
         } catch (error) {
             console.error('Error updating jornada:', error);
@@ -245,8 +251,7 @@ export class AuthController {
         const userId = req.user.id;
 
         try {
-            await UserModel.clearRefreshToken(userId);
-            await UserModel.setActiveSession(userId, false);
+            await UserModel.revokeSession(userId, req.sessionId);
 
             return res.json({ message: 'Logout successful' });
         } catch (error) {
@@ -281,15 +286,16 @@ export class AuthController {
     }
 
     static async refreshToken(req, res) {
-        const { refreshToken } = req.body;
+        const { refreshToken } = req.body || {};
 
-        if (!refreshToken) {
+        if (typeof refreshToken !== 'string' || !refreshToken || refreshToken.length > 4096) {
             return res.status(403).json({ message: 'Refresh token required' });
         }
 
         let decoded;
         try {
-            decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+            decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ['HS256'] });
+            if (!validSessionClaims(decoded, 'refresh')) throw new Error('Invalid refresh claims');
         } catch {
             return res.status(403).json({ message: 'Invalid refresh token' });
         }
@@ -297,13 +303,15 @@ export class AuthController {
         try {
             const user = await UserModel.findById(decoded.id);
 
-            if (!user || user.active_session === false || user.refresh_token !== refreshToken) {
+            if (!matchesRefresh(user, decoded.sid, refreshToken)) {
                 return res.status(403).json({ message: 'Invalid refresh token' });
             }
 
             const newToken = jwt.sign(
                 {
                     id: user.id,
+                    sid: decoded.sid,
+                    kind: 'access',
                     username: user.username,
                     role: user.role,
                     codrepre: user.codrepre,
@@ -320,11 +328,11 @@ export class AuthController {
             let rotatedRefreshToken;
             if (decoded.exp - Math.floor(Date.now() / 1000) <= 24 * 60 * 60) {
                 rotatedRefreshToken = jwt.sign(
-                    { id: user.id, nonce: randomBytes(16).toString('hex') },
+                    { id: user.id, sid: decoded.sid, kind: 'refresh', nonce: randomBytes(16).toString('hex') },
                     process.env.JWT_REFRESH_SECRET,
                     { expiresIn: '7d' }
                 );
-                const rotated = await UserModel.rotateRefreshToken(user.id, refreshToken, rotatedRefreshToken);
+                const rotated = await UserModel.rotateRefreshToken(user.id, sessionRecord(decoded.sid, refreshToken), sessionRecord(decoded.sid, rotatedRefreshToken));
                 if (!rotated) {
                     return res.status(409).json({ message: 'La sesión se está renovando en otra pestaña. Reintenta.' });
                 }
@@ -576,7 +584,6 @@ export class AuthController {
 
             return res.status(500).json({
                 message: 'Error al crear usuario',
-                error: err.message,
             });
         }
     }
@@ -598,8 +605,6 @@ export class AuthController {
             if (err.code === '23503') {
                 return res.status(409).json({
                     message: 'No se puede eliminar el usuario porque tiene registros relacionados en otras tablas',
-                    constraint: err.constraint,
-                    detail: err.detail,
                 });
             }
 
@@ -716,7 +721,6 @@ export class AuthController {
 
             return res.status(500).json({
                 message: 'Error interno',
-                error: err.message,
             });
         }
     }
@@ -773,7 +777,6 @@ export class AuthController {
 
             return res.status(500).json({
                 error: 'Error al subir imagen',
-                details: err.message,
             });
         }
     }

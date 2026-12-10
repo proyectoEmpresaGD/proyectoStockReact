@@ -9,15 +9,25 @@
     "npm": "11.x"
   },
   "scripts": {
+    "predev": "node scripts/checkStyleImports.cjs && node scripts/checkReachableImports.cjs",
     "dev": "vite",
+    "prebuild": "node scripts/checkStyleImports.cjs && node scripts/checkReachableImports.cjs",
     "build": "vite build",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "runtime:check": "node scripts/checkRuntime.js",
     "deps:check": "node scripts/verifyDependencyLocks.cjs",
+    "security:tracked-files": "node scripts/checkSensitiveTrackedFiles.cjs",
+    "router7:baseline": "node scripts/router7RouteBaseline.cjs",
+    "router7:smoke": "node scripts/router7RouteSmoke.mjs",
+    "release:check": "node scripts/phase7Validate.cjs",
     "deps:audit": "node scripts/auditDependencies.cjs",
     "deps:risk-report": "node scripts/checkDependencyRisks.cjs",
-    "deps:risk-gate": "node scripts/checkDependencyRisks.cjs --fail-on-open"
+    "deps:risk-gate": "node scripts/checkDependencyRisks.cjs --fail-on-open",
+    "security:intrastat-parity": "node server/scripts/testIntrastatParserParity.mjs",
+    "test:integration": "node scripts/phase28IntegrationGate.cjs",
+    "release:snapshot": "node scripts/phase29SourceSnapshot.cjs --write",
+    "release:readiness": "node scripts/phase29ReleaseReadiness.cjs"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^6.5.2",

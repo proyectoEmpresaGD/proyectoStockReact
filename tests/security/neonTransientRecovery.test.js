@@ -9,6 +9,8 @@ import {
 } from '../../server/db/postgresResilience.js';
 import { createAuthMiddleware } from '../../server/middlewares/authMiddlewareCore.js';
 
+import { sessionRecord } from '../../server/services/sessionCredentials.js';
+const sid = 'a'.repeat(32);
 const codeError = (code) => Object.assign(new Error('Fallo simulado'), { code });
 const response = () => ({
   statusCode: null, payload: null, headers: {},
@@ -74,7 +76,7 @@ test('un error de cliente ocioso de pg no termina el proceso y no instala listen
 
 test('token ausente, token inválido y usuario inexistente siguen dando 401', async () => {
   const middleware = createAuthMiddleware({
-    verifyToken(token) { if (token !== 'valido') throw Error('invalid'); return { id: 1 }; },
+    verifyToken(token) { if (token !== 'valido') throw Error('invalid'); return { id: 1, sid }; },
     findUser: async () => null,
   });
   for (const token of [undefined, 'invalido', 'valido']) {
@@ -88,7 +90,7 @@ test('token ausente, token inválido y usuario inexistente siguen dando 401', as
 
 test('la caída de Neon devuelve 503 sin asignar permisos ni cerrar la sesión', async () => {
   const middleware = createAuthMiddleware({
-    verifyToken: () => ({ id: 99 }),
+    verifyToken: () => ({ id: 99, sid }),
     findUser: async () => { throw codeError('ENOTFOUND'); },
   });
   const req = request();
@@ -102,19 +104,21 @@ test('la caída de Neon devuelve 503 sin asignar permisos ni cerrar la sesión',
   assert.equal(res.payload?.message?.includes('token'), false);
 });
 
-test('usuario válido conserva el objeto original, su rol y permisos individuales', async () => {
-  const user = { id: 10, role: 'ventas', route_access: { '/entradas': 'allow' } };
-  const middleware = createAuthMiddleware({ verifyToken: () => ({ id: 10 }), findUser: async () => user });
+test('usuario válido conserva rol y permisos individuales sin credenciales', async () => {
+  const user = { id: 10, active_session: true, refresh_token: sessionRecord(sid, 'test'), role: 'ventas', route_access: { '/entradas': 'allow' } };
+  const middleware = createAuthMiddleware({ verifyToken: () => ({ id: 10, sid }), findUser: async () => user });
   const req = request();
   let nextCalled = 0;
   await middleware(req, response(), () => { nextCalled++; });
-  assert.equal(req.user, user);
+  const { refresh_token, ...expected } = user;
+  assert.deepEqual(req.user, expected);
+  assert.equal(Object.hasOwn(req.user, 'refresh_token'), false);
   assert.equal(nextCalled, 1);
 });
 
 test('errores de consulta no transitorios no se transforman en falsas sesiones expiradas', async () => {
   const middleware = createAuthMiddleware({
-    verifyToken: () => ({ id: 10 }),
+    verifyToken: () => ({ id: 10, sid }),
     findUser: async () => { throw codeError('42501'); },
   });
   const previous = console.error;

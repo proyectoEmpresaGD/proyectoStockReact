@@ -45,7 +45,8 @@ export async function uploadIntrastatExcel(
     file,
     tipo = 'ventas',
     mesIntrastat = '',
-    token
+    token,
+    { signal } = {}
 ) {
     requireToken(token);
 
@@ -69,8 +70,10 @@ export async function uploadIntrastatExcel(
             method: 'POST',
             headers: { Authorization: `Bearer ${token}` },
             body: formData,
+            signal,
         });
-    } catch {
+    } catch (error) {
+        if (signal?.aborted) throw error;
         throw new Error('No se ha podido conectar con el servidor. Comprueba la conexión y vuelve a intentarlo.');
     }
 

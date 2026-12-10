@@ -4,9 +4,9 @@ import { createSessionManager } from '../../src/Auth/sessionManager.js';
 import { installAuthenticatedFetch } from '../../src/Auth/authTransport.js';
 
 const clock = { ms: 2_000_000_000_000 };
-const sign = (expiryMs, id = 10) => {
+const sign = (expiryMs, id = 10, sid) => {
     const encode = (payload) => Buffer.from(JSON.stringify(payload)).toString('base64url');
-    return `${encode({ alg: 'HS256' })}.${encode({ id, exp: Math.ceil(expiryMs / 1000) })}.sig`;
+    return `${encode({ alg: 'HS256' })}.${encode({ id, sid, exp: Math.ceil(expiryMs / 1000) })}.sig`;
 };
 const storage = (initial = {}) => {
     const values = new Map(Object.entries(initial));
@@ -239,4 +239,21 @@ test('comunica a otras pestañas el motivo de la salida y no pierde la explicaci
     assert.equal(second.getSessionEndReason(), 'expired');
     second.login(nextToken(), 'refresh-B');
     assert.equal(store.getItem('cjmSessionEndReason'), null);
+});
+
+
+test('una petición de otra sesión nunca se reenvía con el nuevo JWT', async () => {
+    const old = sign(clock.ms + 60_000, 10, 'old');
+    const next = sign(clock.ms + 60_000, 10, 'new');
+    const sent = [];
+    const target = { location: { href: 'https://frontend.test/' }, fetch: async (_url, init) => { sent.push(new Headers(init.headers).get('Authorization')); return response(401); } };
+    installAuthenticatedFetch(target, { ensureFreshToken: async () => old, refresh: async () => next }, 'https://backend.test');
+    await target.fetch('https://backend.test/api/stock', { headers: { Authorization: `Bearer ${old}` } });
+    assert.deepEqual(sent, [`Bearer ${old}`]);
+});
+test('logout no se sustituye por las credenciales de un nuevo login', async () => {
+    const old = sign(clock.ms + 60_000, 10, 'old');
+    const target = { location: { href: 'https://frontend.test/' }, fetch: async (_url, init) => { assert.equal(new Headers(init.headers).get('Authorization'), `Bearer ${old}`); return response(200); } };
+    installAuthenticatedFetch(target, { ensureFreshToken: async () => assert.fail('logout no debe renovar'), refresh: async () => assert.fail('logout no debe reintentar') }, 'https://backend.test');
+    await target.fetch('https://backend.test/api/auth/logout', { method:'POST', headers: { Authorization: `Bearer ${old}` } });
 });

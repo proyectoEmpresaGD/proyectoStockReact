@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../../../src/styles/phase4-design.css">
+<link rel="stylesheet" href="../../../src/styles/phase6-accessibility.css">
+<style>
+html,body {margin:0} *{box-sizing:border-box}
+.cjm-design-2026{display:flex;width:100%;min-height:100vh}
+.cjm-app-scroll{width:100%;padding-top:80px;overflow-y:auto}
+.cjm-header{height:80px;position:fixed;top:0;left:0;right:0;background:var(--cjm-surface);display:flex;align-items:center;justify-content:space-between;padding:0 12px}
+.cjm-page{max-width:1150px;margin:auto;padding:10px}
+.cjm-panel{padding:15px;background:var(--cjm-surface);border:1px solid var(--cjm-border);border-radius:12px}
+.cjm-page-actions{display:flex;flex-wrap:wrap;gap:8px}
+.cjm-page-actions button,.cjm-header button,.cjm-modal-footer button{padding:10px;border:1px solid var(--cjm-border);background:var(--cjm-surface);color:var(--cjm-text)}
+.cjm-modal-backdrop{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#1129;z-index:1000}
+.cjm-modal-backdrop.open{display:flex}
+.cjm-modal{background:var(--cjm-surface);padding:20px;border-radius:14px;width:min(450px,calc(100vw - 20px))}
+.cjm-modal-footer{display:flex;gap:10px}
+#test-nav{width:min(300px,85vw);background:var(--cjm-surface);padding:12px;border:1px solid var(--cjm-border)}
+</style>
+</head>
+<body>
+<div class="cjm-design-2026">
+<button class="cjm-skip-link" id="skip" type="button">Ir al contenido principal</button>
+<div class="cjm-app-scroll">
+<header class="cjm-header"><strong>APP STOCK</strong><button type="button" id="open">Menú</button></header>
+<main id="main-content" tabindex="-1" class="cjm-page">
+<div class="cjm-panel"><h1 class="cjm-page-title">Inventario y operaciones de almacén</h1><p class="cjm-page-description">Presentación responsive del sistema visual</p><div class="cjm-page-actions"><button>Abrir confirmación</button><button>Exportar</button></div></div>
+<nav id="test-nav" aria-label="Menú de prueba" style="margin-top:20px"><button>Clientes</button><div hidden><a href="?hidden" id="hidden-link">Enlace oculto</a></div><a href="?stock">Stock</a></nav>
+</main>
+</div></div>
+<div class="cjm-modal-backdrop" id="backdrop"><section class="cjm-modal" role="alertdialog" aria-modal="true" id="dialog"><p>¿Confirmar operación?</p><div class="cjm-modal-footer"><button id="cancel">Cancelar</button><button id="confirm">Confirmar</button></div></section></div>
+<script type="module">
+import { keepFocusInside, getVisibleFocusable } from '../../../src/utils/keyboardFocus.js';
+const byId = (id) => document.getElementById(id);
+byId('skip').onclick = () => byId('main-content').focus();
+byId('open').onclick = () => { byId('backdrop').classList.add('open'); byId('cancel').focus(); };
+byId('cancel').onclick = () => { byId('backdrop').classList.remove('open'); byId('open').focus(); };
+document.addEventListener('keydown', (e) => {
+ if (!byId('backdrop').classList.contains('open')) return;
+ if(e.key === 'Escape') byId('cancel').click();
+ if(e.key === 'Tab') keepFocusInside(e,byId('dialog'));
+});
+window.phase6Smoke = () => ({hiddenLinks: getVisibleFocusable(byId('test-nav')).map(e=>e.id).filter(Boolean)});
+</script>
+</body></html>

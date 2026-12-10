@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { buildOrderHInvoiceExclusionSql } from '../../server/utils/clientInvoiceSeriesAccess.js';
 
 function loadModel(path, start, className, fakePool, extra = {}) {
     let source = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
     source = source.slice(source.indexOf(start)).replaceAll(`export class ${className}`, `class ${className}`);
-    const names = ['pool', ...Object.keys(extra)];
-    const values = [fakePool, ...Object.values(extra)];
+    const names = ['pool', 'buildOrderHInvoiceExclusionSql', ...Object.keys(extra)];
+    const values = [fakePool, buildOrderHInvoiceExclusionSql, ...Object.values(extra)];
     return new Function(...names, `${source}\nreturn ${className};`)(...values);
 }
 

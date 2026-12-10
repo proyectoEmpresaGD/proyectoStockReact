@@ -1,3 +1,4 @@
+import { discardResponseBody, discardReader } from './externalResponseCleanup.js';
 /**
  * CDI Gest ERP API v2 — fase de lectura únicamente.
  * NO exporta métodos de escritura, y el endpoint está fijado para evitar SSRF.
@@ -27,6 +28,7 @@ export class CdiReadError extends Error {
 
 async function readLimitedJson(response) {
     if (Number(response.headers.get('content-length') || 0) > RESPONSE_LIMIT_BYTES) {
+        discardResponseBody(response);
         throw new CdiReadError(502, 'CDI_RESPONSE_TOO_LARGE', 'La respuesta de CDI supera el límite permitido.');
     }
     if (!response.body) return null;
@@ -41,6 +43,9 @@ async function readLimitedJson(response) {
             if (length > RESPONSE_LIMIT_BYTES) throw new CdiReadError(502, 'CDI_RESPONSE_TOO_LARGE', 'La respuesta de CDI supera el límite permitido.');
             chunks.push(value);
         }
+    } catch (error) {
+        discardReader(reader);
+        throw error;
     } finally {
         reader.releaseLock();
     }

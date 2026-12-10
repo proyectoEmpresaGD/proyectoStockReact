@@ -32,8 +32,13 @@ check(frontend, 'html2pdf.js', '0.14.0', 'GHSA-w8x4-x68c-m6fc');
 check(frontend, 'jspdf', '4.2.1', 'GHSA-wfv2-pwc8-crg5');
 check(frontend, 'react-router-dom', '6.30.6', 'GHSA-jjmj-jmhj-qwj2');
 check(backend, 'multer', '2.4.0', 'GHSA-3pph-fpjx-jg34');
-if (version(frontend, 'react-router')?.startsWith('6.')) {
-  outstanding.push('React Router 6.x: CVE-2026-53669 sin parche para esta rama. La aplicación usa HashRouter; estudiar alcance antes de migrar a 7.18+ y probar permisos/rutas.');
+// v7.0–7.17 también está afectado: no basta con buscar la rama 6.x.
+const routerCoreVersion = version(frontend, 'react-router');
+const routerDomVersion = version(frontend, 'react-router-dom');
+if (!atLeast(routerCoreVersion, '7.18.0') || !atLeast(routerDomVersion, '7.18.0')) {
+  outstanding.push(`React Router 6.x / anterior a 7.18: CVE-2026-53669 abierta (núcleo ${routerCoreVersion}, DOM ${routerDomVersion}). Conservar HashRouter, rutas y permisos al migrar.`);
+} else if (routerCoreVersion !== routerDomVersion) {
+  outstanding.push(`React Router: versiones del núcleo (${routerCoreVersion}) y DOM (${routerDomVersion}) distintas; verificar su grafo y lock.`);
 }
 if (version(backend, 'xlsx-js-style') && /XLSX\.read\(/.test(read('server/controllers/intrastat.js'))) {
   outstanding.push('xlsx-js-style 1.2.0 lee Excel mediante XLSX.read: fork de SheetJS 0.18.5. Revisar exposición a CVE-2023-30533 y CVE-2024-22363; sustituir lectura solo tras prueba de paridad con ficheros Intrastat reales.');

@@ -1,3 +1,4 @@
+import { discardResponseBody, discardReader } from './externalResponseCleanup.js';
 /**
  * CDI acceptance tests. TEST company is preferred. An optional, explicitly
  * authorized PILOT may serve ONE predefined PC on the current CDI company.
@@ -19,6 +20,7 @@ export class CdiTestError extends Error {
 
 async function safeJson(response) {
     if (Number(response.headers.get('content-length') || 0) > MAX_RESPONSE_BYTES) {
+        discardResponseBody(response);
         throw new CdiTestError(502, 'CDI_TEST_RESPONSE_TOO_LARGE', 'Respuesta CDI demasiado grande.', { uncertain: true });
     }
     if (!response.body) throw new CdiTestError(502, 'CDI_TEST_NO_RESPONSE', 'CDI no ha enviado una respuesta.', { uncertain: true });
@@ -35,7 +37,7 @@ async function safeJson(response) {
             }
             chunks.push(value);
         }
-    } finally { reader.releaseLock(); }
+    } catch (error) { discardReader(reader); throw error; } finally { reader.releaseLock(); }
     const bytes = new Uint8Array(total);
     let offset = 0;
     for (const part of chunks) { bytes.set(part, offset); offset += part.byteLength; }
@@ -119,7 +121,8 @@ export function createCdiTestClient({ env = process.env, fetchImpl = globalThis.
                         retryAfter: status === 429 && /^\d{1,4}$/.test(retry || '') ? retry : null,
                     });
             }
-            throw error;
+            if (error instanceof CdiTestError) throw error;
+            throw new CdiTestError(502, 'CDI_TEST_INCOMPLETE_RESPONSE', 'CDI no completó la respuesta; comprueba la operación antes de repetir.', { uncertain: true });
         }
         if (!result || typeof result !== 'object' || Array.isArray(result)) {
             throw new CdiTestError(502, 'CDI_TEST_BAD_RESPONSE', 'CDI ha devuelto una estructura inesperada.', { uncertain: true });

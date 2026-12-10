@@ -24,7 +24,7 @@ test('la ruta de Ferias está registrada en backend y React', () => {
 test('el parser de fotografía se registra ANTES del parser JSON global', () => {
   const index = read('server/index.js');
   const photo = index.indexOf("app.use('/api/ferias/tarjeta/leer'");
-  const regular = index.indexOf('app.use(json());');
+  const regular = index.indexOf('app.use(json({ inflate: false }));');
   assert.ok(photo >= 0 && regular >= 0 && photo < regular);
 });
 

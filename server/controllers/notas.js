@@ -92,14 +92,14 @@ function serializeNote(note) {
 async function withFtp(fn) {
     const client = new Client();
     client.ftp.timeout = Number(process.env.FTP_TIMEOUT_MS) || 8000;
-    await client.access({
-        host: process.env.FTP_HOST,
-        port: Number(process.env.FTP_PORT) || 21,
-        user: process.env.FTP_USER,
-        password: process.env.FTP_PASS,
-        secure: process.env.FTP_SECURE === 'true',
-    });
     try {
+        await client.access({
+            host: process.env.FTP_HOST,
+            port: Number(process.env.FTP_PORT) || 21,
+            user: process.env.FTP_USER,
+            password: process.env.FTP_PASS,
+            secure: process.env.FTP_SECURE === 'true',
+        });
         return await fn(client);
     } finally {
         client.close();

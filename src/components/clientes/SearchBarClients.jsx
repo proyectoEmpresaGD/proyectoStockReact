@@ -1,6 +1,6 @@
 import TranslatedText from '../../i18n/TranslatedText.jsx';
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { FiSearch, FiX } from 'react-icons/fi';
 import { useAuthContext } from '../../Auth/AuthContext';
 
@@ -26,7 +26,7 @@ export default function SearchBar({
     // Los informes reutilizan exactamente el buscador de Clientes, pero tienen
     // su propia ruta de consulta, protegida por permisos contables.
     loadSuggestions,
-    inputId = 'client-search-input',
+    inputId: providedInputId,
     label = 'Buscar cliente',
     placeholder = 'Nombre o código de cliente',
     showSearchButton = true,
@@ -36,6 +36,9 @@ export default function SearchBar({
     selectFirstOnEnter = false,
 }) {
     const { token } = useAuthContext();
+    const generatedId = useId();
+    const inputId = providedInputId || `client-search-${generatedId}`;
+    const listId = `${inputId}-options`;
     const wrapperRef = useRef(null);
     const suggestionAbortRef = useRef(null);
     const suggestionTimerRef = useRef(null);
@@ -44,6 +47,13 @@ export default function SearchBar({
     const [searchCompleted, setSearchCompleted] = useState(false);
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [activeIndex, setActiveIndex] = useState(-1);
+
+    const optionsVisible = showSuggestions && !loading && suggestions.length > 0;
+    const activeOptionId = optionsVisible && suggestions[activeIndex] ? `${listId}-${activeIndex}` : undefined;
+
+    useEffect(() => {
+        if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: "nearest" });
+    }, [activeOptionId]);
 
     useEffect(() => {
         function handleClickOutside(event) {
@@ -80,7 +90,10 @@ export default function SearchBar({
         setSuggestions([]);
         setShowSuggestions(false);
         setActiveIndex(-1);
-    }, [portfolioView, setSuggestions]);
+        setLoading(false);
+        setSearchError(false);
+        setSearchCompleted(false);
+    }, [token, portfolioView, searchScope, setSuggestions]);
 
     function fuzzyFilter(client, term) {
         const haystack = normalizeString(`${client.razclien} ${client.codclien}`);
@@ -149,8 +162,10 @@ export default function SearchBar({
         clearTimeout(suggestionTimerRef.current);
         setSearchError(false);
         setSearchCompleted(false);
+        setLoading(false);
         if (normalizeString(value).length >= minSearchChars) {
             setShowSuggestions(true);
+            setLoading(true);
             setSuggestions([]);
             suggestionTimerRef.current = setTimeout(() => fetchSuggestions(value), Math.max(0, debounceMs));
         } else {
@@ -217,11 +232,8 @@ export default function SearchBar({
         <div
             ref={wrapperRef}
             className="relative w-full"
-            role="combobox"
-            aria-haspopup="listbox"
-            aria-expanded={showSuggestions}
         >
-            <label className="cjm-control-label" htmlFor={inputId}>
+            <label className="cjm-control-label" id={`${inputId}-label`} htmlFor={inputId}>
                 {label === 'Buscar cliente' ? <TranslatedText>Buscar cliente</TranslatedText> : label}
             </label>
 
@@ -234,6 +246,12 @@ export default function SearchBar({
                     <LocalizedElement><input
                         id={inputId}
                         type="search"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-haspopup="listbox"
+                        aria-expanded={optionsVisible}
+                        aria-controls={optionsVisible ? listId : undefined}
+                        aria-activedescendant={activeOptionId}
                         placeholder={placeholder}
                         value={searchTerm}
                         onChange={handleChange}
@@ -247,14 +265,14 @@ export default function SearchBar({
                         }}
                         autoComplete="off"
                         enterKeyHint="search"
-                        className="cjm-input min-h-12 rounded-xl py-3 pl-10 pr-11"
+                        className="cjm-input cjm-search-custom-clear min-h-12 rounded-xl py-3 pl-10 pr-11"
                     /></LocalizedElement>
 
                     {searchTerm && (
                         <LocalizedElement><button
                             type="button"
                             onClick={clearSearch}
-                            className="cjm-icon-button absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg border-0 bg-transparent"
+                            className="cjm-icon-button cjm-search-clear absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg border-0 bg-transparent"
                             aria-label="Limpiar búsqueda"
                         >
                             <FiX aria-hidden="true" />
@@ -274,19 +292,24 @@ export default function SearchBar({
                 )}
             </div>
 
-            {showSuggestions && (suggestions.length > 0 || loading || searchError || searchCompleted) && (
+            <div role="status" aria-live="polite" className={showSuggestions && (loading || searchError || (searchCompleted && !suggestions.length)) ? "cjm-search-feedback" : "sr-only"}>
+                {showSuggestions && loading && <TranslatedText>Buscando coincidencias…</TranslatedText>}
+                {showSuggestions && !loading && searchError && <TranslatedText>No se ha podido buscar. Prueba de nuevo.</TranslatedText>}
+                {showSuggestions && !loading && !searchError && searchCompleted && !suggestions.length && <TranslatedText>Sin coincidencias. Prueba con otro nombre o código.</TranslatedText>}
+            </div>
+            {optionsVisible && (
                 <ul
                     className="absolute left-0 right-0 z-50 mt-2 max-h-[min(20rem,48dvh)] overflow-y-auto rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] p-1.5 shadow-[var(--cjm-shadow)]"
+                    id={listId}
                     role="listbox"
+                    aria-labelledby={`${inputId}-label`}
                 >
-                    {loading && <li className="px-3 py-2 text-sm text-[var(--cjm-muted)]">Buscando coincidencias…</li>}
-                    {!loading && searchError && <li role="alert" className="px-3 py-2 text-sm text-rose-700">No se ha podido buscar. Prueba de nuevo.</li>}
-                    {!loading && !searchError && searchCompleted && suggestions.length === 0 && <li className="px-3 py-2 text-sm text-[var(--cjm-muted)]">Sin coincidencias. Prueba con otro nombre o código.</li>}
-                    {!loading && suggestions.map((client, index) => {
+                    {suggestions.map((client, index) => {
                         const active = index === activeIndex;
                         return (
                             <li
                                 key={`${client.codclien}-${index}`}
+                                id={`${listId}-${index}`}
                                 role="option"
                                 aria-selected={active}
                                 className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-3 transition ${

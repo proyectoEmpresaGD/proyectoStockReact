@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prueba aislada de diálogos Stock+</title>
+  <!-- Sustitutos mínimos de utilidades Tailwind para esta muestra sin Vite. -->
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    .sample { padding: 1rem; min-height: 100vh; }
+    .cjm-confirm-dialog .cjm-modal-body { padding: 1rem; text-align: center; }
+    .cjm-confirm-dialog .cjm-modal-footer { display: grid; grid-template-columns: 1fr; gap: .5rem; padding: 1rem; border-top: 1px solid var(--cjm-border); }
+    .cjm-confirm-icon { display: grid; place-items: center; width: 48px; height: 48px; margin: auto; border: 1px solid; border-radius: 12px; }
+    .cjm-confirm-error { padding: .5rem; border-radius: 12px; }
+    .cjm-confirm-backdrop[hidden] { display: none; }
+    .sample-toast { position: relative; margin-top: 1rem; padding: 1rem; max-width: 24rem; }
+    .sample-toast button { position: absolute; right: 6px; top: 6px; }
+    @media(min-width: 640px) { .cjm-confirm-dialog .cjm-modal-footer { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <main class="cjm-design-2026 sample" id="main-content" tabindex="-1">
+    <button id="open" class="cjm-ghost-button">Abrir confirmación</button>
+    <button id="outside" class="cjm-ghost-button">Otra acción</button>
+    <div id="backdrop" class="cjm-modal-backdrop cjm-confirm-backdrop" hidden>
+      <section id="dialog" tabindex="-1" role="alertdialog" aria-modal="true" aria-labelledby="title" aria-describedby="description" class="cjm-modal cjm-confirm-dialog">
+        <div class="cjm-modal-body">
+          <span class="cjm-confirm-icon cjm-confirm-icon-danger" aria-hidden="true">!</span>
+          <h2 id="title">Eliminar reserva</h2>
+          <p id="description" class="cjm-confirm-message">Confirma que deseas eliminar esta reserva de prueba.
+No se puede deshacer esta acción.</p>
+          <p id="error" role="alert" class="cjm-confirm-error" hidden>Error de prueba.</p>
+          <div role="status" aria-live="polite" id="status"></div>
+          <fieldset disabled><button id="fieldset-disabled">No enfocable</button></fieldset>
+          <button tabindex="-1" id="negative">No pertenece al orden Tab</button>
+          <button style="visibility:hidden" id="invisible">Invisible</button>
+        </div>
+        <div class="cjm-modal-footer" id="footer" aria-busy="false">
+          <button class="cjm-ghost-button" id="cancel">Cancelar</button>
+          <button class="cjm-danger-button" id="confirm">Eliminar</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <!-- El ToastContainer real es hermano del área autenticada, no descendiente. -->
+  <div class="Toastify__toast cjm-toast sample-toast" role="alert" id="toast">
+    Aviso de prueba con texto largo que no debe solaparse con el botón de cierre.
+    <button type="button" class="Toastify__close-button" id="close-toast" aria-label="Cerrar notificación">×</button>
+  </div>
+</body>
+</html>

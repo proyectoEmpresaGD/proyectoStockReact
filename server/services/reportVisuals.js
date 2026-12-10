@@ -4,8 +4,28 @@
 import { formatReportNumber, excelReportNumberFormat } from '../../shared/reportNumberFormat.js';
 
 const PALETTE = { dark: '17384D', teal: '147D82', blue: '68869F', red: 'BB5A52', light: 'E9F1F4', white: 'FFFFFF', text: '294458' };
-const safe = (v) => typeof v === 'string' && /^[\s\r\n]*[=+@\-\t]/.test(v) ? `'${v}` : String(v ?? '');
+// Los nombres del ERP también pueden contener caracteres de formato invisibles
+// antes de una fórmula. El prefijo de texto se aplica únicamente a cadenas
+// potencialmente interpretables como fórmulas; nunca a cifras numéricas.
+const safe = (value) => {
+  const text = String(value ?? '');
+  return /^[\s\u0000-\u001F\u007F\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]*[=+@\-\t]/u.test(text)
+    ? `'${text}` : text;
+};
 const finite = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
+// Un valor anterior ausente no equivale a facturación cero: no debe generar diferencias ni barras.
+// Los campos del ERP compuestos solo por espacios (incluidos tabuladores o NBSP) son datos ausentes, no un cero.
+// Solo los importes numéricos y las cadenas decimales admitidas por el ERP son cifras.
+// Number(false), Number([]) o Number('0x20') devolverían cifras inventadas.
+const hasReportedValue = (value) => {
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(text) && Number.isFinite(Number(text));
+};
+// Priorizar "actual" cuando esté presente, aunque indique ausencia de dato.
+// "value" es el formato histórico y solo se usa si el campo actual no existe.
+const currentReportedValue = (item) => Object.prototype.hasOwnProperty.call(item, 'actual') ? item.actual : item.value;
 const limitLabel = (v, n = 44) => { const value = safe(v).replace(/\s+/g, ' '); return value.length > n ? `${value.slice(0, n - 1)}…` : value; };
 const spanish = (value, decimals = 2) => formatReportNumber(value, decimals);
 
@@ -16,24 +36,29 @@ export function addVisualChartSheet(XLSX, wb, {
   name = 'Gráfico', title, subtitle = '', items = [], metric = 'importe', maxItems = 10, notes = [], kind = 'ranking', mergeInto = '',
 } = {}) {
   const data = (items || []).slice(0, maxItems).map((item) => ({
-    label: limitLabel(item.label ?? item.nombre ?? item.mes ?? 'Sin etiqueta', metric === 'cantidad' ? 100 : 44), value: finite(item.value), tint: item.tint || '',
+    label: limitLabel(item.label ?? item.nombre ?? item.mes ?? 'Sin etiqueta', metric === 'cantidad' ? 100 : 44),
+    value: hasReportedValue(item.value) ? finite(item.value) : null, tint: item.tint || '',
   }));
-  const allZero = !data.some((item) => item.value !== 0);
-  const range = Math.max(...data.map((item) => Math.abs(item.value)), 0);
+  const allZero = data.length > 0 && data.every((item) => item.value === 0);
+  const allMissing = data.length > 0 && data.every((item) => item.value === null);
+  const range = Math.max(...data.filter((item) => item.value !== null).map((item) => Math.abs(item.value)), 0);
   // Las diferencias requieren un eje cero; los rankings positivos aprovechan todo el ancho.
   const segments = 18;
   const diverging = kind === 'difference' || data.some(item => item.value < 0);
   const cols = 2 + segments * 2;
   const headers = ['Concepto', metric === 'cantidad' ? 'Cantidad' : 'Importe', ...Array(cols - 2).fill('')];
   const values = [[`CJM GROUP / ${title || name}`], [subtitle || 'Comparación visual de los datos del informe, con signos originales del ERP.'], [], headers];
-  if (!data.length || allZero) values.push([metric === 'cantidad' ? 'Sin cantidades positivas en este período' : 'Sin importes diferentes de cero en este período', 0]);
-  else for (const item of data) values.push([item.label, item.value]);
+  // Sin filas no significa facturación cero: no crear un número que el ERP no ha facilitado.
+  if (!data.length) values.push(['Sin resultados para los filtros seleccionados.']);
+  else if (allMissing) values.push(['Sin cifras disponibles para los filtros seleccionados.']);
+  else if (allZero) values.push([metric === 'cantidad' ? 'Sin cantidades netas diferentes de cero en este período' : 'Sin importes diferentes de cero en este período', 0]);
+  else for (const item of data) values.push([item.label, item.value ?? '']);
   const noteStart = values.length;
   if (notes.length) {
     values.push([]);
     for (const [label, explanation] of notes) values.push([safe(label), safe(explanation)]);
   }
-  const sh = XLSX.utils.aoa_to_sheet(values);
+  const sh = XLSX.utils.aoa_to_sheet(values.map(row => row.map(cell => typeof cell === 'string' ? safe(cell) : cell)));
   sh['!cols'] = [{ wch: metric === 'cantidad' ? 65 : 43 }, { wch: 19 }, ...Array(segments * 2).fill({ wch: 2.65 })];
   sh['!rows'] = [{ hpt: 39 }, { hpt: 68 }, { hpt: 9 }, { hpt: 30 }, ...Array(values.length-4).fill(null).map((_,i) => ({ hpt: i + 4 > noteStart ? 72 : 25 }))];
   sh['!freeze'] = { ySplit: 4, topLeftCell: 'A5', activePane: 'bottomLeft', state: 'frozen' };
@@ -58,7 +83,7 @@ export function addVisualChartSheet(XLSX, wb, {
       sh['!rows'][r]={hpt:Math.max(55,Math.min(140,Math.ceil(String(explanation).length/130)*18+14))};
     });
   }
-  if (allZero) {
+  if (allZero || allMissing) {
     sh.A5.s = {font:{name:'Aptos',sz:11,color:{rgb:PALETTE.text}},fill:{fgColor:{rgb:'F4F8FA'}},alignment:{vertical:'center'}};
     if (sh.B5) sh.B5.z = excelReportNumberFormat(sh.B5.v, metric === 'cantidad' ? 'quantity' : 'money');
   } else data.forEach((item,i)=>{
@@ -68,7 +93,8 @@ export function addVisualChartSheet(XLSX, wb, {
     if(metric==='cantidad') sh['!rows'][r]={hpt:32};
     if(num) {num.s={font:{name:'Aptos',sz:10,bold:true,color:{rgb:item.value<0?PALETTE.red:PALETTE.dark}},alignment:{horizontal:'right',vertical:'center'}};
       num.z=excelReportNumberFormat(num.v, metric === 'cantidad' ? 'quantity' : 'money');}
-    const width=range>0?Math.max(1,Math.round(Math.abs(item.value)/range*(diverging ? segments : segments*2))):0;
+    const width=range>0 && item.value !== null && item.value !== 0
+      ? Math.max(1,Math.round(Math.abs(item.value)/range*(diverging ? segments : segments*2))) : 0;
     for(let slot=0;slot<segments*2;slot++) {
       const c=2+slot,negative=slot<segments;
       const filled=diverging
@@ -103,23 +129,30 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
   name = 'Gráfico mensual', title = 'Ventas mes a mes', subtitle = '', months = [],
   currentLabel = 'Año actual', previousLabel = 'Año anterior', notes = [], includeVariation = false, maxMonths = 12,
 } = {}) {
-  const rows = (months || []).slice(0, maxMonths).map(item => ({
-    mes: safe(item.mes || item.label || ''), actual: finite(item.actual ?? item.value),
-    anterior: item.anterior === undefined ? null : finite(item.anterior),
-    variacion: item.variacion ?? '',
-  }));
+  const rows = (months || []).slice(0, maxMonths).map(item => {
+    const actualValue = currentReportedValue(item);
+    return {
+      mes: safe(item.mes || item.label || ''),
+      // También el ejercicio actual puede carecer de dato: distinto de un cero informado.
+      actual: hasReportedValue(actualValue) ? finite(actualValue) : null,
+      anterior: hasReportedValue(item.anterior) ? finite(item.anterior) : null,
+      variacion: item.variacion ?? '',
+    };
+  });
   const compared = rows.some(row => row.anterior !== null);
   const values = [[`CJM GROUP / ${title}`], [subtitle], [],
     ['Mes', currentLabel, ...(compared ? [previousLabel, 'Diferencia', ...(includeVariation ? ['Variación (%)'] : [])] : []), 'Visual del mes']];
   const barStart = compared ? (includeVariation ? 5 : 4) : 2;
   const seg = 16;
   for (const row of rows) {
-    values.push([row.mes, row.actual, ...(compared ? [row.anterior ?? 0, row.actual-(row.anterior ?? 0), ...(includeVariation ? [row.variacion] : [])] : [])]);
+    values.push([row.mes, row.actual ?? '', ...(compared ? [row.anterior ?? '',
+      row.actual === null || row.anterior === null ? '' : row.actual - row.anterior,
+      ...(includeVariation ? [row.actual === null || row.anterior === null ? '' : row.variacion ?? ''] : [])] : [])]);
   }
   if (!rows.length) values.push(['No hay datos mensuales para las fechas elegidas']);
   const notesStart = values.length;
   if (notes.length) { values.push([]); for (const note of notes) values.push([safe(note[0]), safe(note[1])]); }
-  const sh = XLSX.utils.aoa_to_sheet(values);
+  const sh = XLSX.utils.aoa_to_sheet(values.map(row => row.map(cell => typeof cell === 'string' ? safe(cell) : cell)));
   const cols = barStart + (compared ? seg*2+1 : seg);
   sh['!merges'] = [
     {s:{r:0,c:0},e:{r:0,c:cols-1}},
@@ -136,7 +169,7 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
     const id=XLSX.utils.encode_cell({r:3,c});sh[id] ||= {t:'s',v:''};
     sh[id].s={fill:{fgColor:{rgb:PALETTE.teal}},font:{name:'Aptos',sz:10,bold:true,color:{rgb:PALETTE.white}}};
   }
-  const max=Math.max(0,...rows.flatMap(row=>[Math.abs(row.actual),...(row.anterior!==null?[Math.abs(row.anterior)]:[])]));
+  const max=Math.max(0,...rows.flatMap(row=>[...(row.actual!==null?[Math.abs(row.actual)]:[]),...(row.anterior!==null?[Math.abs(row.anterior)]:[])]));
   for(let i=0;i<rows.length;i++){
     const r=i+4,row=rows[i];
     for(let c=0;c<barStart;c++){
@@ -144,9 +177,11 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
       if(cell) {cell.s={fill:{fgColor:{rgb:i%2?'F4F8FA':'FFFFFF'}},font:{name:'Aptos',sz:10,bold:c===0,color:{rgb:c===3 && cell.v<0?PALETTE.red:PALETTE.dark}},alignment:{horizontal:c?'right':'left'}};
         if(c>0 && cell.t==='n')cell.z=excelReportNumberFormat(cell.v, includeVariation && c===4 ? 'percent' : 'money');}
     }
-    const series=compared?[{value:row.actual,offset:0,color:PALETTE.teal},{value:row.anterior??0,offset:seg+1,color:PALETTE.blue}]:[{value:row.actual,offset:0,color:PALETTE.teal}];
+    const series=compared?[{value:row.actual,offset:0,color:PALETTE.teal},{value:row.anterior,offset:seg+1,color:PALETTE.blue}]:[{value:row.actual,offset:0,color:PALETTE.teal}];
     for(const serie of series){
-      const width=max?Math.max(0,Math.round(Math.abs(serie.value)/max*seg)):0;
+      // Un movimiento no nulo conserva al menos una celda visible, incluso cuando otra barra domina la escala.
+      // El cero real permanece sin barra y no se modifica ninguna cifra del informe.
+      const width=max && serie.value !== null && serie.value !== 0 ? Math.max(1,Math.round(Math.abs(serie.value)/max*seg)) : 0;
       for(let j=0;j<seg;j++){
         const id=XLSX.utils.encode_cell({r,c:barStart+serie.offset+j});
         sh[id]={t:'s',v:' ',s:{fill:{fgColor:{rgb:j<width?(serie.value<0?PALETTE.red:serie.color):'EFF3F5'}}}};
@@ -168,7 +203,7 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
 
 /** PDF paginado y legible; el Excel sigue siendo la fuente del detalle completo. */
 export async function buildReportPdf({
-  title, period, summary = [], chart = [], chartTitle = 'Principales resultados', chartDescription = '', monthlyDescription = '',
+  title, period, summary = [], summaryLimit = 6, chart = [], chartTitle = 'Principales resultados', chartDescription = '', monthlyDescription = '',
   monthly = [], rows = [], columns = [], interpretation = '', limitations = '', readingTips = [],
   scope = '', metric = 'importe', auditRows = [], auditColumns = [], auditTotal = 0, auditIncomplete = false, showChart = true, detailLimit = 20, brandLogos = [],
 }, { PdfClass } = {}) {
@@ -207,42 +242,54 @@ export async function buildReportPdf({
     // El PDF se lee sin recorrer un manual: las explicaciones detalladas permanecen en Excel.
   }
   heading('Indicadores principales');
-  for(const [label,value] of summary.slice(0,6)){
+  for(const [label,value] of summary.slice(0, Math.min(12, Math.max(0, summaryLimit)))){
     ensure(9);doc.setFillColor(...colors.light);doc.rect(L,y-4,W-L-R,8,'F');doc.setFontSize(9);doc.setFont('helvetica','normal');rgb(colors.navy);
     doc.text(text(limitLabel(label,60)),L+3,y+1);doc.setFont('helvetica','bold');doc.text(typeof value==='number' ? spanish(value) + (/\(%\)/.test(label) ? ' %' : '') : text(value),W-R-3,y+1,{align:'right'});y+=9;
   }
   function drawBars(items, name, {units=metric}={}){
-    heading(name); if (chartDescription) paragraph(chartDescription); const data=items.slice(0,10).map(v=>({label:limitLabel(v.label,32),value:finite(v.value)}));
-    const scale=Math.max(...data.map(d=>Math.abs(d.value)),0);
+    heading(name); if (chartDescription) paragraph(chartDescription); const data=items.slice(0,10).map(v=>({
+      label:limitLabel(v.label,32),value:hasReportedValue(v.value)?finite(v.value):null,
+    }));
+    const available=data.filter(d=>d.value!==null);
+    const scale=Math.max(...available.map(d=>Math.abs(d.value)),0);
     const diverging = data.some(d=>d.value<0);
+    if(!available.length){paragraph('No hay cifras disponibles para representar con los filtros elegidos.');return;}
     if(!scale){paragraph('No hay valores distintos de cero para representar con los filtros elegidos.');return;}
     const rowH=9.1;ensure(Math.min(110,data.length*rowH+18));
     for(const item of data){ensure(rowH+2);
       doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.navy);doc.text(text(item.label),L,y+4.4);
       const x0=103,mid=diverging?140:103,end=177;doc.setFillColor(240,244,246);doc.rect(x0,y,74,6.5,'F');
       if(diverging){doc.setDrawColor(172,186,196);doc.line(mid,y,mid,y+6.5);}
-      const span= item.value>=0 ? end-mid : mid-x0, width=Math.max(1,Math.abs(item.value)/scale*span);
-      doc.setFillColor(...(item.value<0?colors.red:colors.teal));doc.rect(item.value<0?mid-width:mid,y,width,6.5,'F');
-      doc.setFontSize(7.3);rgb(colors.muted);doc.text(spanish(item.value,units==='cantidad'?3:units==='recuento'?0:2),W-R,y+4.5,{align:'right'});y+=rowH;
+      // Un cero se muestra como cifra, pero no representa una barra visible.
+      if (item.value !== null && item.value !== 0) {
+        const span=item.value>=0?end-mid:mid-x0, width=Math.max(1,Math.abs(item.value)/scale*span);
+        doc.setFillColor(...(item.value<0?colors.red:colors.teal));doc.rect(item.value<0?mid-width:mid,y,width,6.5,'F');
+      }
+      doc.setFontSize(7.3);rgb(colors.muted);doc.text(item.value === null ? 'Sin dato'
+        : spanish(item.value,units==='cantidad'?3:units==='recuento'?0:2),W-R,y+4.5,{align:'right'});y+=rowH;
     }
     y+=5;
   }
   function drawMonths(values){
     heading('Evolución mensual'); if (monthlyDescription) paragraph(monthlyDescription); const data=values.slice(0,12);
     if(!data.length){paragraph('No hay evolución mensual disponible para este informe.');return;}
+    const hasCurrent = data.some(r=>hasReportedValue(currentReportedValue(r)));
+    const hasPrevious = data.some(r=>hasReportedValue(r.anterior));
+    if(!hasCurrent && !hasPrevious){paragraph('No hay cifras mensuales disponibles para los filtros seleccionados.');return;}
     ensure(81);const x1=L+18,x2=W-R-5,top=y+4,height=55;
-    const numbers=data.flatMap(r=>[finite(r.actual??r.value),...(r.anterior!==undefined?[finite(r.anterior)]:[])]);
+    const numbers=data.flatMap(r=>[...(hasReportedValue(currentReportedValue(r))?[finite(currentReportedValue(r))]:[]),...(hasReportedValue(r.anterior)?[finite(r.anterior)]:[])]);
     const lo=Math.min(0,...numbers),hi=Math.max(0,...numbers);const range=hi-lo||1;
     const yy=(v)=>top+(hi-finite(v))/range*height;const xx=(i)=>x1+(i+.5)*(x2-x1)/data.length;
     doc.setDrawColor(190,205,214);doc.line(x1,yy(0),x2,yy(0));
     for(let i=0;i<data.length;i++){
-      const item=data[i],width=(x2-x1)/data.length*.25; const val=finite(item.actual??item.value),base=yy(0),target=yy(val);
-      doc.setFillColor(...(val<0?colors.red:colors.teal));doc.rect(xx(i)-width,Math.min(base,target),width,Math.max(0.7,Math.abs(target-base)),'F');
-      if(item.anterior!==undefined){const prev=finite(item.anterior),end=yy(prev);doc.setFillColor(...colors.blue);doc.rect(xx(i)+1,Math.min(base,end),width,Math.max(0.7,Math.abs(end-base)),'F');}
+      const item=data[i],width=(x2-x1)/data.length*.25; const val=finite(currentReportedValue(item)),base=yy(0),target=yy(val);
+      if(hasReportedValue(currentReportedValue(item)) && val!==0){doc.setFillColor(...(val<0?colors.red:colors.teal));doc.rect(xx(i)-width,Math.min(base,target),width,Math.max(0.7,Math.abs(target-base)),'F');}
+      if(hasReportedValue(item.anterior)){const prev=finite(item.anterior),end=yy(prev);if(prev!==0){doc.setFillColor(...(prev<0?colors.red:colors.blue));doc.rect(xx(i)+1,Math.min(base,end),width,Math.max(0.7,Math.abs(end-base)),'F');}}
       doc.setFontSize(7.2);rgb(colors.muted);doc.text(text(item.label||item.mes||'' ).slice(0,3),xx(i),top+height+5,{align:'center'});
     }
     y=top+height+12;
-    doc.setFontSize(8);rgb(colors.teal);doc.text('Actual',L+4,y); if(data[0]?.anterior!==undefined){rgb(colors.blue);doc.text('Anterior',L+34,y);}y+=9;
+    doc.setFontSize(8);if(hasCurrent){rgb(colors.teal);doc.text('Actual',L+4,y);} if(hasPrevious){rgb(colors.blue);doc.text('Anterior',L+34,y);}
+    if(numbers.some(value=>value<0)){rgb(colors.red);doc.setFontSize(7.5);doc.text('Rojo: valor negativo',L+68,y);}y+=9;
   }
   if(monthly?.length)drawMonths(monthly);
   if(showChart && chart?.length)drawBars(chart,chartTitle);

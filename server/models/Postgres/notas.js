@@ -1,4 +1,5 @@
 import pool from '../../db/pool.js';
+import { withTransaction } from '../../db/withTransaction.js';
 import { addHistory, assertAgendaAssignee, assertClientExists, isAdmin } from './agenda.js';
 
 function addAccessFilter({ clauses, params, user, alias = 'n' }) {
@@ -207,9 +208,7 @@ export class NotasModel {
     }
 
     static async create({ input, user }) {
-        const client = await pool.connect();
-        try {
-            await client.query('BEGIN');
+        return withTransaction(pool, async (client) => {
             const assignedTo = await assertAgendaAssignee(client, input.assigned_to || user.id);
             const clientId = await assertClientExists(client, input.cliente_id || null);
             const requestedVisitIds = [...new Set((input.eventos || []).map(Number).filter((value) => Number.isInteger(value) && value > 0))];
@@ -258,14 +257,8 @@ export class NotasModel {
                 );
             }
             await addHistory(client, { noteId: note.id, userId: user.id, action: 'nota_creada', after: note });
-            await client.query('COMMIT');
-            return await this.getById({ id: note.id, user });
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
+            return this.getById({ id: note.id, user, client });
+        });
     }
 
     static async update({ id, input, user }) {

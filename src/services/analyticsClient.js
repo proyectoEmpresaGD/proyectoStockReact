@@ -1,3 +1,5 @@
+import { assertReportFile } from '../utils/reportDownload.js';
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
 
 function buildQuery(params = {}) {
@@ -41,12 +43,13 @@ async function apiGet(path, params = {}, options = {}) {
     return res.json();
 }
 
-async function downloadReport(params, format = 'xlsx') {
+async function downloadReport(params, format = 'xlsx', options = {}) {
     const token = localStorage.getItem('token');
     const query = buildQuery({ ...params, format });
     const res = await fetch(`${API_BASE}/api/analytics/reports/download?${query}`, {
         headers: { Authorization: token ? `Bearer ${token}` : '' },
         cache: 'no-store',
+        signal: options.signal,
     });
     if (!res.ok) {
         let message = `No se pudo generar el informe (HTTP ${res.status})`;
@@ -54,6 +57,7 @@ async function downloadReport(params, format = 'xlsx') {
         throw new Error(message);
     }
     const blob = await res.blob();
+    await assertReportFile(blob, format);
     const disposition = res.headers.get('Content-Disposition') || '';
     const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || `CJM_${params.type}_${params.from}_${params.to}.${format}`;
     return { blob, filename };

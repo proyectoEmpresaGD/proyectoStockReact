@@ -1,3 +1,22 @@
+import { clampFiniteNumber, normalizeApiResult, indexValueByISO, indexTotalsByISO, axisTicksX, buildChartDomain, valueToChartY, makePath, getSvgViewBoxX, sumPoints, lastNonZeroPoint, countDaysWithSales } from '../features/facturacion/chartDomain.js';
+import {
+    COMPARE_MODES,
+    COMPARE_MODE_OPTIONS,
+    getCompareModeConfig,
+    isValidISODateString,
+    safeISO,
+    safeDateFromISO,
+    compareISO,
+    laborCalendarEntriesForYear,
+    laborCalendarEntriesForYears,
+    buildNonWorkingSetForYears,
+    buildDateList,
+    daysBetweenInclusive,
+    isoFromUTCDate,
+    buildComparisonDateLists,
+    getLaborCalendarStatsForRange,
+    shiftRangeToYear
+} from '../features/facturacion/laborCalendar.js';
 import { localeNumberFormatter, localeDateTimeFormatter } from '../i18n/locale.js';
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
 import { useLanguage } from '../i18n/LanguageContext.jsx';
@@ -39,30 +58,6 @@ const fmtDay = localeDateTimeFormatter( { day: '2-digit', month: '2-digit' });
 const fmtFull = localeDateTimeFormatter( { year: 'numeric', month: '2-digit', day: '2-digit' });
 const fmtWeekday = localeDateTimeFormatter( { weekday: 'long' });
 
-const COMPARE_MODES = {
-    BUSINESS_DAY: 'business_day',
-    CALENDAR_DATE: 'calendar_date',
-};
-
-const COMPARE_MODE_OPTIONS = [
-    {
-        key: COMPARE_MODES.BUSINESS_DAY,
-        label: 'Día laborable equivalente',
-        shortLabel: 'Laborable equivalente',
-        description: 'Compara el 1er laborable con el 1er laborable, el 2º con el 2º, etc. Recomendado para ventas.',
-    },
-    {
-        key: COMPARE_MODES.CALENDAR_DATE,
-        label: 'Fecha exacta',
-        shortLabel: 'Fecha exacta',
-        description: 'Compara la misma fecha de calendario. Útil para comprobación contable/fiscal.',
-    },
-];
-
-function getCompareModeConfig(mode) {
-    return COMPARE_MODE_OPTIONS.find((item) => item.key === mode) || COMPARE_MODE_OPTIONS[0];
-}
-
 const kpiFormat = (value, type = 'number') => {
     if (value === null || value === undefined) return '—';
     const n = Number(value);
@@ -82,66 +77,9 @@ const pctFormat = (value) => {
 // ✅ Hardening helpers (NO CRASH)
 // =========================
 
-function isValidISODateString(s) {
-    if (typeof s !== 'string') return false;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-    const [yStr, mStr, dStr] = s.split('-');
-    const y = Number(yStr);
-    const m = Number(mStr);
-    const d = Number(dStr);
-    if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
-    if (m < 1 || m > 12) return false;
-    if (d < 1 || d > 31) return false;
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-}
-
-function safeISO(iso, fallbackISO) {
-    return isValidISODateString(iso) ? iso : fallbackISO;
-}
-
-// Parse ISO "YYYY-MM-DD" as UTC Date (safe). Returns null if invalid.
-function safeDateFromISO(iso) {
-    if (!isValidISODateString(iso)) return null;
-    const [y, m, d] = iso.split('-').map(Number);
-    return new Date(Date.UTC(y, m - 1, d));
-}
-
 function safeFormatFull(iso) {
     const d = safeDateFromISO(iso);
     return d ? fmtFull.format(d) : '—';
-}
-
-function compareISO(aISO, bISO) {
-    const a = safeDateFromISO(aISO);
-    const b = safeDateFromISO(bISO);
-    if (!a || !b) return null;
-    if (a.getTime() === b.getTime()) return 0;
-    return a.getTime() < b.getTime() ? -1 : 1;
-}
-
-function clampFiniteNumber(v, fallback = 0) {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : fallback;
-}
-
-// Normaliza respuestas “raras” para evitar crashes (p.ej. si alguien devuelve {payload: ...} o undefined)
-function normalizeApiResult(result, fallback) {
-    if (result === null || result === undefined) return fallback;
-
-    // Si te devuelven { payload: ... }
-    if (typeof result === 'object' && result && 'payload' in result) {
-        const p = result.payload;
-        return p === undefined ? fallback : p;
-    }
-
-    // Si te devuelven { data: ... }
-    if (typeof result === 'object' && result && 'data' in result) {
-        const d = result.data;
-        return d === undefined ? fallback : d;
-    }
-
-    return result;
 }
 
 const ANALYTICS_HELP = Object.freeze({
@@ -873,260 +811,6 @@ function ModernTableShell({ children }) {
 }
 
 
-// =========================
-// ✅ No laborables (Montilla, Córdoba)
-// - Fines de semana: sábado/domingo (también no laborables en tu empresa)
-// - Festivos: Andalucía + nacionales (incluye traslados para 2025/2026) + locales Montilla (2025/2026)
-// - Semana Santa (Jueves y Viernes Santo) calculado por año
-// =========================
-
-// Algoritmo de Pascua (Gregorian) -> Easter Sunday (UTC)
-function easterSunday(year) {
-    const a = year % 19;
-    const b = Math.floor(year / 100);
-    const c = year % 100;
-    const d = Math.floor(b / 4);
-    const e = b % 4;
-    const f = Math.floor((b + 8) / 25);
-    const g = Math.floor((b - f + 1) / 3);
-    const h = (19 * a + b - d - g + 15) % 30;
-    const i = Math.floor(c / 4);
-    const k = c % 4;
-    const l = (32 + 2 * e + 2 * i - h - k) % 7;
-    const m = Math.floor((a + 11 * h + 22 * l) / 451);
-    const month = Math.floor((h + l - 7 * m + 114) / 31); // 3=Marzo, 4=Abril
-    const day = ((h + l - 7 * m + 114) % 31) + 1;
-    return new Date(Date.UTC(year, month - 1, day));
-}
-
-function addDaysUTC(dateUTC, deltaDays) {
-    const d = new Date(dateUTC);
-    d.setUTCDate(d.getUTCDate() + deltaDays);
-    return d;
-}
-
-function isoUTC(year, month1to12, day) {
-    return new Date(Date.UTC(year, month1to12 - 1, day)).toISOString().slice(0, 10);
-}
-
-function holidayEntry(year, month1to12, day, name, type = 'Nacional') {
-    return {
-        date: isoUTC(year, month1to12, day),
-        name,
-        type,
-    };
-}
-
-// Calendario laboral aplicado al módulo de facturación.
-// Ámbito: Montilla (Córdoba), Andalucía.
-// Las fechas locales 2025/2026 están cargadas de forma explícita para evitar que las gráficas
-// dependan de heurísticas cuando se compara contra 2025.
-function fixedHolidayEntriesForYear(year) {
-    if (year === 2025) {
-        return [
-            holidayEntry(2025, 1, 1, 'Año Nuevo', 'Nacional'),
-            holidayEntry(2025, 1, 6, 'Epifanía del Señor', 'Nacional'),
-            holidayEntry(2025, 2, 28, 'Día de Andalucía', 'Autonómico'),
-            holidayEntry(2025, 5, 1, 'Fiesta del Trabajo', 'Nacional'),
-            holidayEntry(2025, 8, 15, 'Asunción de la Virgen', 'Nacional'),
-            holidayEntry(2025, 10, 13, 'Traslado Fiesta Nacional de España', 'Nacional'),
-            holidayEntry(2025, 11, 1, 'Todos los Santos', 'Nacional'),
-            holidayEntry(2025, 12, 6, 'Día de la Constitución Española', 'Nacional'),
-            holidayEntry(2025, 12, 8, 'Inmaculada Concepción', 'Nacional'),
-            holidayEntry(2025, 12, 25, 'Natividad del Señor', 'Nacional'),
-        ];
-    }
-
-    if (year === 2026) {
-        return [
-            holidayEntry(2026, 1, 1, 'Año Nuevo', 'Nacional'),
-            holidayEntry(2026, 1, 6, 'Epifanía del Señor', 'Nacional'),
-            holidayEntry(2026, 2, 28, 'Día de Andalucía', 'Autonómico'),
-            holidayEntry(2026, 5, 1, 'Fiesta del Trabajo', 'Nacional'),
-            holidayEntry(2026, 8, 15, 'Asunción de la Virgen', 'Nacional'),
-            holidayEntry(2026, 10, 12, 'Fiesta Nacional de España', 'Nacional'),
-            holidayEntry(2026, 11, 2, 'Traslado Todos los Santos', 'Nacional'),
-            holidayEntry(2026, 12, 7, 'Traslado Constitución Española', 'Nacional'),
-            holidayEntry(2026, 12, 8, 'Inmaculada Concepción', 'Nacional'),
-            holidayEntry(2026, 12, 25, 'Natividad del Señor', 'Nacional'),
-        ];
-    }
-
-    // Fallback: festivos fijos sin traslados. Para años nuevos conviene cargarlos oficialmente.
-    return [
-        holidayEntry(year, 1, 1, 'Año Nuevo', 'Nacional'),
-        holidayEntry(year, 1, 6, 'Epifanía del Señor', 'Nacional'),
-        holidayEntry(year, 2, 28, 'Día de Andalucía', 'Autonómico'),
-        holidayEntry(year, 5, 1, 'Fiesta del Trabajo', 'Nacional'),
-        holidayEntry(year, 8, 15, 'Asunción de la Virgen', 'Nacional'),
-        holidayEntry(year, 10, 12, 'Fiesta Nacional de España', 'Nacional'),
-        holidayEntry(year, 11, 1, 'Todos los Santos', 'Nacional'),
-        holidayEntry(year, 12, 6, 'Día de la Constitución Española', 'Nacional'),
-        holidayEntry(year, 12, 8, 'Inmaculada Concepción', 'Nacional'),
-        holidayEntry(year, 12, 25, 'Natividad del Señor', 'Nacional'),
-    ];
-}
-
-function holyWeekHolidayEntriesForYear(year) {
-    const easter = easterSunday(year);
-    const maundyThu = addDaysUTC(easter, -3); // Jueves Santo
-    const goodFri = addDaysUTC(easter, -2); // Viernes Santo
-    return [
-        { date: maundyThu.toISOString().slice(0, 10), name: 'Jueves Santo', type: 'Autonómico' },
-        { date: goodFri.toISOString().slice(0, 10), name: 'Viernes Santo', type: 'Nacional' },
-    ];
-}
-
-function montillaLocalHolidayEntriesForYear(year) {
-    if (year === 2025) {
-        return [
-            holidayEntry(2025, 7, 14, 'San Francisco Solano', 'Local Montilla'),
-            holidayEntry(2025, 9, 8, 'Fiesta de la Vendimia', 'Local Montilla'),
-        ];
-    }
-
-    if (year === 2026) {
-        return [
-            holidayEntry(2026, 7, 14, 'San Francisco Solano', 'Local Montilla'),
-            holidayEntry(2026, 9, 7, 'Fiesta de la Vendimia', 'Local Montilla'),
-        ];
-    }
-
-    return [];
-}
-
-function laborCalendarEntriesForYear(year) {
-    const byDate = new Map();
-    [...fixedHolidayEntriesForYear(year), ...holyWeekHolidayEntriesForYear(year), ...montillaLocalHolidayEntriesForYear(year)]
-        .forEach((entry) => {
-            if (!entry?.date) return;
-            const existing = byDate.get(entry.date);
-            if (existing) {
-                byDate.set(entry.date, {
-                    ...existing,
-                    name: `${existing.name} / ${entry.name}`,
-                    type: existing.type === entry.type ? existing.type : `${existing.type} + ${entry.type}`,
-                });
-            } else {
-                byDate.set(entry.date, entry);
-            }
-        });
-
-    return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
-}
-
-function laborCalendarEntriesForYears(years) {
-    return (years || [])
-        .flatMap((year) => laborCalendarEntriesForYear(Number(year)))
-        .sort((a, b) => a.date.localeCompare(b.date));
-}
-
-function buildNonWorkingSetForYears(years) {
-    return new Set(laborCalendarEntriesForYears(years).map((entry) => entry.date));
-}
-
-function isWeekendUTC(dUTC) {
-    const day = dUTC.getUTCDay();
-    return day === 0 || day === 6;
-}
-
-// ✅ buildDateList hardened: UTC-based, safe for invalid dates, safe for inverted ranges
-function buildDateList(fromISO, toISO, { excludeNonWorking = false, nonWorkingSet = null } = {}) {
-    const fromD = safeDateFromISO(fromISO);
-    const toD = safeDateFromISO(toISO);
-    if (!fromD || !toD) return [];
-    if (fromD.getTime() > toD.getTime()) return [];
-
-    const out = [];
-    const d = new Date(fromD);
-    const to = new Date(toD);
-
-    while (d.getTime() <= to.getTime()) {
-        const iso = d.toISOString().slice(0, 10);
-        const weekend = isWeekendUTC(d);
-        const holiday = nonWorkingSet ? nonWorkingSet.has(iso) : false;
-
-        if (!excludeNonWorking || (!weekend && !holiday)) {
-            out.push(new Date(d));
-        }
-
-        d.setUTCDate(d.getUTCDate() + 1);
-    }
-    return out;
-}
-
-function daysBetweenInclusive(fromISO, toISO) {
-    const from = safeDateFromISO(fromISO);
-    const to = safeDateFromISO(toISO);
-    if (!from || !to) return 0;
-    const diff = Math.floor((to.getTime() - from.getTime()) / 86400000);
-    return diff >= 0 ? diff + 1 : 0;
-}
-
-function isoFromUTCDate(dateUTC) {
-    return dateUTC instanceof Date && !Number.isNaN(dateUTC.getTime()) ? dateUTC.toISOString().slice(0, 10) : '';
-}
-
-function buildComparisonDateLists(fromISO, toISO, compareYear, compareMode, nonWorkingSet) {
-    const mode = getCompareModeConfig(compareMode).key;
-    const shiftedRange = shiftRangeToYear(fromISO, toISO, Number(compareYear));
-
-    if (mode === COMPARE_MODES.CALENDAR_DATE) {
-        return {
-            mode,
-            currentDates: buildDateList(fromISO, toISO, { excludeNonWorking: false }),
-            compareDates: buildDateList(shiftedRange.from, shiftedRange.to, { excludeNonWorking: false }),
-            shiftedRange,
-        };
-    }
-
-    // Modo recomendado para ventas:
-    // compara posiciones laborables equivalentes usando el calendario laboral Montilla/Córdoba.
-    return {
-        mode: COMPARE_MODES.BUSINESS_DAY,
-        currentDates: buildDateList(fromISO, toISO, { excludeNonWorking: true, nonWorkingSet }),
-        compareDates: buildDateList(shiftedRange.from, shiftedRange.to, { excludeNonWorking: true, nonWorkingSet }),
-        shiftedRange,
-    };
-}
-
-
-function getLaborCalendarStatsForRange(fromISO, toISO, calendarEntries = []) {
-    const dateList = buildDateList(fromISO, toISO, { excludeNonWorking: false });
-    const holidayMap = new Map((calendarEntries || []).map((entry) => [entry.date, entry]));
-    const holidaysInRange = [];
-
-    let weekendDays = 0;
-    let holidayDays = 0;
-    let holidayOnWeekend = 0;
-    let workingDays = 0;
-
-    for (const d of dateList) {
-        const iso = d.toISOString().slice(0, 10);
-        const isWeekend = isWeekendUTC(d);
-        const holiday = holidayMap.get(iso);
-
-        if (isWeekend) weekendDays += 1;
-        if (holiday) {
-            holidayDays += 1;
-            if (isWeekend) holidayOnWeekend += 1;
-            holidaysInRange.push(holiday);
-        }
-
-        if (!isWeekend && !holiday) workingDays += 1;
-    }
-
-    return {
-        calendarDays: dateList.length,
-        workingDays,
-        weekendDays,
-        holidayDays,
-        holidayOnWeekend,
-        nonWorkingDays: dateList.length - workingDays,
-        holidaysInRange,
-    };
-}
-
 function LaborCalendarMontillaPanel({ fromISO, toISO, compareYear, yearsInPlay }) {
     const [open, setOpen] = useState(false);
     const calendarEntries = useMemo(() => laborCalendarEntriesForYears(yearsInPlay), [yearsInPlay]);
@@ -1244,106 +928,6 @@ function LaborCalendarMontillaPanel({ fromISO, toISO, compareYear, yearsInPlay }
             ) : null}
         </Card></LocalizedElement>
     );
-}
-
-function indexValueByISO(rows, field = 'total') {
-    const map = new Map();
-    (rows || []).forEach((r) => {
-        const k = r?.period ? String(r.period).slice(0, 10) : r?.label ? String(r.label).slice(0, 10) : '';
-        if (!isValidISODateString(k)) return;
-        const v = clampFiniteNumber(r?.[field], 0);
-        map.set(k, v);
-    });
-    return map;
-}
-
-function indexTotalsByISO(rows) {
-    return indexValueByISO(rows, 'total');
-}
-
-function axisTicksX(dateList, tickCount) {
-    if (!dateList.length) return [];
-    const n = dateList.length;
-    const ticks = [];
-    const count = Math.min(tickCount, n);
-    for (let i = 0; i < count; i++) {
-        const idx = Math.round((i / Math.max(count - 1, 1)) * (n - 1));
-        ticks.push({ idx, date: dateList[idx] });
-    }
-    const seen = new Set();
-    return ticks.filter((t) => {
-        if (seen.has(t.idx)) return false;
-        seen.add(t.idx);
-        return true;
-    });
-}
-
-function buildChartDomain(pointGroups) {
-    const values = (pointGroups || [])
-        .flat()
-        .map((p) => clampFiniteNumber(p?.y, 0))
-        .filter(Number.isFinite);
-
-    const minValue = Math.min(0, ...values);
-    const maxValue = Math.max(1, ...values);
-
-    if (minValue === maxValue) {
-        return { minValue: 0, maxValue: Math.max(1, maxValue) };
-    }
-
-    const padding = Math.max((maxValue - minValue) * 0.08, 1);
-    return {
-        minValue: minValue < 0 ? minValue - padding : 0,
-        maxValue: maxValue + padding,
-    };
-}
-
-function valueToChartY(value, height, pad, domain) {
-    const innerH = height - pad.t - pad.b;
-    const minValue = clampFiniteNumber(domain?.minValue, 0);
-    const maxValue = Math.max(minValue + 1, clampFiniteNumber(domain?.maxValue, 1));
-    const normalized = (clampFiniteNumber(value, 0) - minValue) / (maxValue - minValue);
-    return pad.t + (1 - normalized) * innerH;
-}
-
-function makePath(points, width, height, pad, domainOverride = null) {
-    const innerW = width - pad.l - pad.r;
-    if (!points.length) return '';
-
-    const domain = domainOverride || buildChartDomain([points]);
-
-    return points
-        .map((p, idx) => {
-            const x = pad.l + (idx / Math.max(points.length - 1, 1)) * innerW;
-            const y = valueToChartY(p.y, height, pad, domain);
-            return `${idx === 0 ? 'M' : 'L'}${x},${y}`;
-        })
-        .join(' ');
-}
-
-function getSvgViewBoxX(evt, viewBoxWidth) {
-    const svg = evt.currentTarget;
-    const rect = svg.getBoundingClientRect();
-    if (!rect.width) return 0;
-    const clientX = evt.clientX ?? evt.nativeEvent?.clientX ?? 0;
-    const localX = clientX - rect.left;
-    return (localX / rect.width) * viewBoxWidth;
-}
-
-function sumPoints(points) {
-    return (points || []).reduce((acc, p) => acc + clampFiniteNumber(p?.y, 0), 0);
-}
-
-function lastNonZeroPoint(points) {
-    for (let i = (points || []).length - 1; i >= 0; i--) {
-        const y = clampFiniteNumber(points[i]?.y, 0);
-        if (y !== 0) return points[i];
-    }
-    return null;
-}
-
-function countDaysWithSales(points) {
-    return (points || []).reduce((acc, p) => acc + (clampFiniteNumber(p?.y, 0) > 0 ? 1 : 0), 0);
 }
 
 function SimpleLineChart({ rows, fromISO, toISO, title = 'Evolución (Diaria)', excludeNonWorking = true, nonWorkingSet, amountMode = 'bruto' }) {
@@ -1805,38 +1389,6 @@ const TABS = [
     { key: 'comparacion', label: 'Comparación', help: ANALYTICS_HELP.laborableEquivalente },
 ];
 
-function daysInUTCMonth(year, monthOneBased) {
-    return new Date(Date.UTC(year, monthOneBased, 0)).getUTCDate();
-}
-
-function shiftISOToYearSafe(iso, year) {
-    const d = safeDateFromISO(iso);
-    const targetYear = Number(year);
-    if (!d || !Number.isFinite(targetYear)) return null;
-
-    const month = d.getUTCMonth() + 1;
-    const day = Math.min(d.getUTCDate(), daysInUTCMonth(targetYear, month));
-
-    return new Date(Date.UTC(targetYear, month - 1, day)).toISOString().slice(0, 10);
-}
-
-function shiftRangeToYear(fromISO, toISO, year) {
-    const targetYear = Number(year);
-    if (!Number.isFinite(targetYear)) {
-        return { from: `${year}-01-01`, to: `${year}-12-31` };
-    }
-
-    // Mantener el salto de año del período original (dic-ene, por ejemplo).
-    // Comparar 2026-12/2027-01 con 2025-12/2026-01, no invertir las fechas.
-    const originalFromYear = Number(String(fromISO).slice(0, 4));
-    const originalToYear = Number(String(toISO).slice(0, 4));
-    const targetEndYear = targetYear + (originalToYear - originalFromYear);
-    return {
-        from: shiftISOToYearSafe(fromISO, targetYear) || `${targetYear}-01-01`,
-        to: shiftISOToYearSafe(toISO, targetEndYear) || `${targetEndYear}-12-31`,
-    };
-}
-
 // =========================
 // ✅ Error Boundary (anti "pantalla blanca")
 // =========================
@@ -2066,10 +1618,12 @@ function FacturacionAnalyticsPageInner() {
     };
 
     useEffect(() => {
+        const controller = new AbortController();
         analyticsClient
-            .getFilters()
+            .getFilters({}, { signal: controller.signal })
             .then((meta) => normalizeApiResult(meta, { series: [], canales: [], clientes: [], complianceStates: [], vendedores: [], formasPago: [], zonas: [], rutas: [], departamentos: [], tiposFactura: [] }))
-            .then((meta) =>
+            .then((meta) => {
+                if (controller.signal.aborted) return;
                 setFiltersMeta({
                     series: Array.isArray(meta?.series) ? meta.series : [],
                     canales: Array.isArray(meta?.canales) ? meta.canales : [],
@@ -2081,15 +1635,17 @@ function FacturacionAnalyticsPageInner() {
                     rutas: Array.isArray(meta?.rutas) ? meta.rutas : [],
                     departamentos: Array.isArray(meta?.departamentos) ? meta.departamentos : [],
                     tiposFactura: Array.isArray(meta?.tiposFactura) ? meta.tiposFactura : [],
-                })
-            )
+                });
+            })
             .catch((err) => {
+                if (controller.signal.aborted) return;
                 console.error('getFilters() error:', err);
                 setReqState((s) => ({
                     ...s,
                     error: { where: 'getFilters', message: err?.message || String(err), raw: err },
                 }));
             });
+        return () => controller.abort();
     }, [retryTick]);
 
     const dashboardFilters = useMemo(() => {
@@ -2753,10 +2309,10 @@ function FacturacionAnalyticsPageInner() {
         .filter((serie) => serie && !Object.prototype.hasOwnProperty.call(SALES_SERIES_CONFIG, serie)) : [];
 
     return (
-        <div className="facturacion-modern cjm-page">
+        <div className="facturacion-modern cjm-page cjm-phase5-facturacion">
             <div className="cjm-panel mx-auto max-w-[1400px] space-y-4 rounded-3xl p-3 sm:p-5 lg:p-7">
                 {/* Header */}
-                <div className="cjm-module-hero relative overflow-hidden rounded-3xl">
+                <div className="cjm-module-hero cjm-phase5-invoice-hero relative overflow-hidden rounded-3xl">
                     <div className="cjm-module-hero-line absolute inset-x-0 top-0 h-1" />
                     <div className="p-5 md:p-7">
                         <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-5">
@@ -2777,24 +2333,24 @@ function FacturacionAnalyticsPageInner() {
                                     <span><TranslatedText>Pasa el cursor o pulsa sobre</TranslatedText> <b>?</b> <TranslatedText>para ver una explicación.</TranslatedText></span>
                                 </div>
                                 <div className="cjm-muted mt-4 flex flex-wrap items-center gap-2 text-xs">
-                                    <span className="rounded-full bg-slate-100 px-3 py-1">
+                                    <span className="cjm-phase5-invoice-context rounded-full bg-slate-100 px-3 py-1">
                                         {safeFormatFull(filters.from)} - {safeFormatFull(filters.to)}
                                     </span>
-                                    <span className="rounded-full bg-slate-100 px-3 py-1">
+                                    <span className="cjm-phase5-invoice-context rounded-full bg-slate-100 px-3 py-1">
                                         {excludeNonWorking
                                             ? buildDateList(filters.from, filters.to, { excludeNonWorking, nonWorkingSet }).length
                                             : daysBetweenInclusive(filters.from, filters.to)}{' '}
                                         <TranslatedText>días laborables</TranslatedText>
                                     </span>
-                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1">
+                                    <span className="cjm-phase5-invoice-context inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1">
                                         <TranslatedText>{showInvoiceTotal ? 'Total con IVA y portes · imptotal' : 'Importe bruto ERP · impbruto'}</TranslatedText>
                                         <LocalizedElement><HelpTooltip text={amountHelp} label="Cómo se calcula el importe mostrado" /></LocalizedElement>
                                     </span>
-                                    {reqState.lastOkAt ? <span className="rounded-full bg-slate-100 px-3 py-1 tabular-nums"><TranslatedText>Última respuesta:</TranslatedText> {reqState.lastOkAt}</span> : null}
+                                    {reqState.lastOkAt ? <span className="cjm-phase5-invoice-context rounded-full bg-slate-100 px-3 py-1 tabular-nums"><TranslatedText>Última respuesta:</TranslatedText> {reqState.lastOkAt}</span> : null}
                                 </div>
                                 <LocalizedElement><div className="mt-3 flex flex-wrap gap-2" aria-label="Filtros activos">
                                     {activeFilterChips.map((chip) => (
-                                        <span key={chip.key} className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700">
+                                        <span key={chip.key} className="cjm-phase5-invoice-filter-chip inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700">
                                             {chip.label}
                                             {chip.onRemove ? (
                                                 <button
@@ -2962,7 +2518,7 @@ function FacturacionAnalyticsPageInner() {
                 ) : null}
 
                 {/* Filter bar */}
-                <div className="cjm-card facturacion-filter-panel rounded-3xl p-4 md:p-5">
+                <div className="cjm-card facturacion-filter-panel cjm-phase5-invoice-filters rounded-3xl p-4 md:p-5">
                     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-end">
                         <div className="xl:col-span-2">
                             <div className="text-xs font-medium text-slate-500 mb-1.5"><TranslatedText>Desde</TranslatedText></div>
@@ -3038,6 +2594,7 @@ function FacturacionAnalyticsPageInner() {
                                 </div>
                                 <LocalizedElement><Select
                                     classNamePrefix="cjm-select"
+                                    aria-label="Series de facturación"
                                     isMulti
                                     options={seriesOptions}
                                     value={seriesOptions.filter((o) => selectedSeriesSet.has(o.value))}
@@ -3101,6 +2658,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Canal</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Canal"
                                         isMulti
                                         options={canalOptions}
                                         value={canalOptions.filter((option) => filters.canal?.includes(option.value))}
@@ -3112,6 +2670,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Cliente</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Cliente"
                                         isMulti
                                         options={clienteOptions}
                                         value={clienteOptions.filter((option) => filters.cliente?.includes(option.value))}
@@ -3123,6 +2682,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Vendedor</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Vendedor"
                                         isMulti
                                         options={vendedorOptions}
                                         value={vendedorOptions.filter((option) => filters.vendedor?.includes(option.value))}
@@ -3134,6 +2694,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Forma de pago</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Forma de pago"
                                         isMulti
                                         options={formaPagoOptions}
                                         value={formaPagoOptions.filter((option) => filters.formaPago?.includes(option.value))}
@@ -3145,6 +2706,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Zona</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Zona"
                                         isMulti
                                         options={zonaOptions}
                                         value={zonaOptions.filter((option) => filters.zona?.includes(option.value))}
@@ -3156,6 +2718,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Ruta</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Ruta"
                                         isMulti
                                         options={rutaOptions}
                                         value={rutaOptions.filter((option) => filters.ruta?.includes(option.value))}
@@ -3167,6 +2730,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Departamento</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Departamento"
                                         isMulti
                                         options={departamentoOptions}
                                         value={departamentoOptions.filter((option) => filters.departamento?.includes(option.value))}
@@ -3178,6 +2742,7 @@ function FacturacionAnalyticsPageInner() {
                                     <div className="text-xs font-medium text-slate-600 mb-1.5"><TranslatedText>Tipo factura</TranslatedText></div>
                                     <LocalizedElement><Select
                                         classNamePrefix="cjm-select"
+                                        aria-label="Tipo factura"
                                         isMulti
                                         options={tipoFacturaOptions}
                                         value={tipoFacturaOptions.filter((option) => filters.tipoFactura?.includes(option.value))}
@@ -3234,7 +2799,7 @@ function FacturacionAnalyticsPageInner() {
                 />
 
                 {/* Tabs */}
-                <div className="facturacion-tabs flex gap-2 overflow-x-auto pb-1">
+                <div className="facturacion-tabs cjm-phase5-invoice-tabs flex gap-2 overflow-x-auto pb-1" role="group" aria-label={t('Secciones de facturación')}>
                     {TABS.map((t) => (
                         <button
                             key={t.key}

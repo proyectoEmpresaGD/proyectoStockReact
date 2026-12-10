@@ -29,21 +29,47 @@ function verify(directory, name) {
 const front = verify(root, 'frontend');
 const back = verify(path.join(root, 'server'), 'backend');
 const pkgs = front.packages;
-for (const [name, version] of [
-  ['axios', '1.20.0'],
-  ['@remix-run/router', '1.23.4'],
-  ['react-router', '6.30.6'],
-  ['react-router-dom', '6.30.6'],
-]) {
+const requireIntegrity = (name) => {
   const entry = pkgs[`node_modules/${name}`];
-  assert.equal(entry?.version, version, `Versión de seguridad inesperada: ${name}`);
-  assert.ok(entry?.integrity?.startsWith('sha512-'), `Falta integridad: ${name}`);
+  assert.ok(entry, `Falta ${name} en el bloqueo`);
+  assert.match(entry.integrity || '', /^sha512-/, `Falta integridad: ${name}`);
+  return entry;
+};
+const axios = requireIntegrity('axios');
+assert.equal(axios.version, '1.20.0', 'Versión de Axios inesperada');
+const router = requireIntegrity('react-router');
+const domRouter = requireIntegrity('react-router-dom');
+const parsedVersion = (value) => String(value).split('.').slice(0, 3).map(Number);
+const atLeast = (actual, baseline) => {
+  const a = parsedVersion(actual);
+  const b = parsedVersion(baseline);
+  if (a.some((n) => !Number.isInteger(n))) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return true;
+};
+// La fase piloto debe admitir ambos estados: producción v6 y checkout aislado v7.
+// Se valida la combinación COMPLETA de manifiesto, lock y hashes; no se altera el lock local.
+if (domRouter.version === '6.30.6') {
+  assert.equal(front.packages[''].dependencies['react-router-dom'], '^6.30.6');
+  assert.equal(router.version, '6.30.6', 'React Router 6 no coincide con react-router-dom');
+  const remix = requireIntegrity('@remix-run/router');
+  assert.equal(remix.version, '1.23.4');
+  assert.equal(router.dependencies?.['@remix-run/router'], '1.23.4');
+  assert.equal(domRouter.dependencies?.['react-router'], '6.30.6');
+  assert.equal(domRouter.dependencies?.['@remix-run/router'], '1.23.4');
+  console.log('✓ React Router v6.30.6: lock y compatibilidad previos intactos (vulnerabilidad pendiente).');
+} else {
+  assert.ok(atLeast(domRouter.version, '7.18.5'), 'React Router DOM debe ser >=7.18.5 en el piloto');
+  assert.equal(router.version, domRouter.version, 'React Router y DOM deben coincidir exactamente');
+  assert.equal(front.packages[''].dependencies['react-router-dom'], domRouter.version, 'El piloto debe fijar versión exacta de DOM');
+  assert.equal(front.packages[''].dependencies['react-router'], router.version, 'El piloto debe fijar versión exacta del núcleo');
+  assert.equal(domRouter.dependencies?.['react-router'] ?? domRouter.peerDependencies?.['react-router'], router.version,
+    'react-router-dom debe depender del mismo núcleo (o declararlo como peer)');
+  console.log(`✓ Piloto React Router ${router.version}: manifiesto, lock, versiones y hashes coherentes.`);
 }
-assert.equal(pkgs['node_modules/react-router'].dependencies['@remix-run/router'], '1.23.4');
-assert.equal(pkgs['node_modules/react-router-dom'].dependencies['react-router'], '6.30.6');
-assert.equal(pkgs['node_modules/react-router-dom'].dependencies['@remix-run/router'], '1.23.4');
-console.log('✓ React Router 6.30.6 / @remix-run/router 1.23.4 bloqueados coherentemente.');
-console.log('Comprobación local superada. npm audit sigue siendo necesario con acceso al registro npm.');
+console.log('Comprobación estructural superada. npm audit y pruebas reales siguen siendo obligatorios.');
 
 // Corrección de seguridad Multer (sin modificar rutas ni controladores).
 assert.equal(back.packages['node_modules/multer']?.version, '2.4.0', 'Multer debe permanecer en 2.4.0');

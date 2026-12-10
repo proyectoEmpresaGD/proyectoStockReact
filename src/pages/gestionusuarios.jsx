@@ -1,9 +1,12 @@
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { translateCurrent } from '../i18n/translations.js';
 import { FaEdit, FaKey, FaPlus, FaTimes, FaTrash } from 'react-icons/fa';
 import { FiBriefcase, FiMail, FiSearch, FiUsers } from 'react-icons/fi';
 import { generatePassword } from '../utils/generatePassword';
+import { keepFocusInside } from '../utils/keyboardFocus.js';
+import { QueryError } from '../common/QueryState.jsx';
 import PageShell from '../common/PageShell.jsx';
 import PageHeader from '../common/PageHeader.jsx';
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx';
@@ -154,9 +157,13 @@ function GestionUsuarios() {
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [newUser, setNewUser] = useState(INITIAL_USER_FORM);
     const [editUser, setEditUser] = useState(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
+    const saveLock = useRef(false);
+    const loadController = useRef(null);
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState(false);
+    const deleteUserLock = useRef(false);
     const [pendingDeleteUser, setPendingDeleteUser] = useState(null);
     const [errorMessage, setErrorMessage] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
@@ -172,22 +179,29 @@ function GestionUsuarios() {
     };
 
     const fetchUsers = async () => {
+        loadController.current?.abort();
+        const controller = new AbortController();
+        loadController.current = controller;
         setLoading(true);
-        resetMessages();
+        setLoadError('');
 
         try {
-            const data = await apiRequest('/api/auth/users', { headers: authHeaders });
-            setUsers(Array.isArray(data) ? data : []);
+            const data = await apiRequest('/api/auth/users', { headers: authHeaders, signal: controller.signal });
+            if (controller.signal.aborted) return;
+            if (!Array.isArray(data)) throw new Error('Respuesta no válida del servidor');
+            setUsers(data);
         } catch (error) {
-            console.error('Error cargando usuarios:', error);
-            setErrorMessage(error.message || 'Error cargando usuarios');
+            if (controller.signal.aborted) return;
+            setUsers([]);
+            setLoadError(error.message || 'Error cargando usuarios');
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) setLoading(false);
         }
     };
 
     useEffect(() => {
         fetchUsers();
+        return () => loadController.current?.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -208,6 +222,7 @@ function GestionUsuarios() {
     }, [users, searchTerm, roleFilter]);
 
     const handleOpenCreateModal = () => {
+        if (saveLock.current || deleteUserLock.current) return;
         resetMessages();
         setNewUser(INITIAL_USER_FORM);
         setIsCreateModalOpen(true);
@@ -219,6 +234,7 @@ function GestionUsuarios() {
     };
 
     const handleOpenEditModal = (user) => {
+        if (saveLock.current || deleteUserLock.current || loadError || loading) return;
         resetMessages();
         setEditUser({
             id: user.id,
@@ -294,6 +310,7 @@ function GestionUsuarios() {
 
     const handleCreateUser = async (event) => {
         event.preventDefault();
+        if (saveLock.current || deleteUserLock.current) return;
         resetMessages();
 
         if (!newUser.username.trim() || !newUser.password || !newUser.role) {
@@ -301,6 +318,7 @@ function GestionUsuarios() {
             return;
         }
 
+        saveLock.current = true;
         setSaving(true);
         try {
             await apiRequest('/api/auth/users/create-with-image', {
@@ -315,12 +333,14 @@ function GestionUsuarios() {
             console.error('Error creando usuario:', error);
             setErrorMessage(error.message || 'Error creando usuario');
         } finally {
+            saveLock.current = false;
             setSaving(false);
         }
     };
 
     const handleUpdateUser = async (event) => {
         event.preventDefault();
+        if (saveLock.current || deleteUserLock.current) return;
         resetMessages();
 
         if (!editUser?.id) {
@@ -333,6 +353,7 @@ function GestionUsuarios() {
             return;
         }
 
+        saveLock.current = true;
         setSaving(true);
         try {
             const payload = {
@@ -364,12 +385,20 @@ function GestionUsuarios() {
             console.error('Error actualizando usuario:', error);
             setErrorMessage(error.message || 'Error actualizando usuario');
         } finally {
+            saveLock.current = false;
             setSaving(false);
         }
     };
 
+    const requestDeleteUser = (user) => {
+        if (deleteUserLock.current || saveLock.current) return;
+        resetMessages();
+        setPendingDeleteUser(user);
+    };
+
     const executeDeleteUser = async () => {
-        if (!pendingDeleteUser?.id) return;
+        if (!pendingDeleteUser?.id || deleteUserLock.current) return;
+        deleteUserLock.current = true;
         resetMessages();
         setDeleting(true);
 
@@ -385,12 +414,13 @@ function GestionUsuarios() {
             console.error('Error eliminando usuario:', error);
             setErrorMessage(error.message || 'Error eliminando usuario');
         } finally {
+            deleteUserLock.current = false;
             setDeleting(false);
         }
     };
 
     return (
-        <PageShell maxWidth="max-w-7xl" className="mt-16 sm:mt-20">
+        <PageShell maxWidth="max-w-7xl" className="mt-16 sm:mt-20 cjm-phase5b-usuarios">
             <LocalizedElement><PageHeader
                 eyebrow="Administración · Seguridad"
                 title="Gestión de usuarios"
@@ -445,13 +475,14 @@ function GestionUsuarios() {
                         </select>
                     </label>
 
-                    <span className="cjm-brand-chip min-h-11 justify-center px-3 py-2 text-sm font-semibold">
-                        {filteredUsers.length} <TranslatedText>de</TranslatedText> {users.length}
+                    <span className="cjm-brand-chip min-h-11 justify-center px-3 py-2 text-sm font-semibold" role="status" aria-live="polite">
+                        {loading || loadError ? '—' : <>{filteredUsers.length} <TranslatedText>de</TranslatedText> {users.length}</>}
                     </span>
                 </div>
             </section></LocalizedElement>
 
-            <section className="mt-5 sm:mt-6" aria-live="polite">
+            {loadError && <QueryError message={loadError} onRetry={fetchUsers} />}
+            {!loadError && <section className="mt-5 sm:mt-6" aria-live="polite">
                 <div className="hidden md:block cjm-table-shell">
                     <div className="cjm-table-scroller">
                         <table className="cjm-table min-w-[980px]">
@@ -520,7 +551,7 @@ function GestionUsuarios() {
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => setPendingDeleteUser(user)}
+                                                    onClick={() => requestDeleteUser(user)}
                                                     className="cjm-danger-button h-11 w-11 p-0"
                                                     aria-label={`Eliminar ${user.username}`}
                                                 >
@@ -598,7 +629,7 @@ function GestionUsuarios() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setPendingDeleteUser(user)}
+                                    onClick={() => requestDeleteUser(user)}
                                     className="cjm-danger-button"
                                 >
                                     <FaTrash aria-hidden="true" />
@@ -608,7 +639,7 @@ function GestionUsuarios() {
                         </article>
                     ))}
                 </div>
-            </section>
+            </section>}
 
             {isCreateModalOpen && (
                 <LocalizedElement><UserModal
@@ -616,6 +647,7 @@ function GestionUsuarios() {
                     mode="create"
                     userData={newUser}
                     saving={saving}
+                    error={errorMessage}
                     onClose={handleCloseCreateModal}
                     onSubmit={handleCreateUser}
                     onChange={handleNewUserChange}
@@ -629,6 +661,7 @@ function GestionUsuarios() {
                     mode="edit"
                     userData={editUser}
                     saving={saving}
+                    error={errorMessage}
                     onClose={handleCloseEditModal}
                     onSubmit={handleUpdateUser}
                     onChange={handleEditUserChange}
@@ -640,11 +673,12 @@ function GestionUsuarios() {
             {pendingDeleteUser && (
                 <LocalizedElement><ConfirmDialog
                     title="Eliminar usuario"
-                    message={`¿Seguro que quieres eliminar a ${pendingDeleteUser.username}? Esta acción no se puede deshacer.`}
+                    message={translateCurrent('¿Seguro que quieres eliminar a {user}? Esta acción no se puede deshacer.', { user: pendingDeleteUser.username })}
                     confirmLabel="Eliminar usuario"
                     onConfirm={executeDeleteUser}
-                    onCancel={() => setPendingDeleteUser(null)}
+                    onCancel={() => { if (!deleteUserLock.current) setPendingDeleteUser(null); }}
                     loading={deleting}
+                    error={errorMessage}
                     destructive
                 /></LocalizedElement>
             )}
@@ -657,6 +691,7 @@ function UserModal({
     mode,
     userData,
     saving,
+    error,
     onClose,
     onSubmit,
     onChange,
@@ -665,6 +700,29 @@ function UserModal({
     onRouteAccessReset,
 }) {
     const isCreateMode = mode === 'create';
+    const dialogRef = useRef(null);
+    const closeRef = useRef(onClose);
+    const busyRef = useRef(saving);
+    closeRef.current = onClose;
+    busyRef.current = saving;
+    useEffect(() => {
+        const previous = document.activeElement;
+        const dialog = dialogRef.current;
+        dialog?.focus();
+        const handleKey = event => {
+            if (event.defaultPrevented) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                if (!busyRef.current) closeRef.current();
+            } else keepFocusInside(event, dialog);
+        };
+        document.addEventListener('keydown', handleKey);
+        return () => {
+            document.removeEventListener('keydown', handleKey);
+            if (previous?.isConnected && (document.activeElement === document.body || dialog?.contains(document.activeElement))) previous.focus();
+        };
+    }, []);
+    useEffect(() => { if (saving) dialogRef.current?.focus(); }, [saving]);
 
     return (
         <div
@@ -674,7 +732,7 @@ function UserModal({
                 if (event.target === event.currentTarget && !saving) onClose();
             }}
         >
-            <section className="cjm-modal sm:max-w-4xl" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
+            <section ref={dialogRef} tabIndex={-1} aria-busy={saving} className="cjm-modal sm:max-w-4xl" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
                 <div className="cjm-modal-header flex items-start justify-between gap-4 border-b px-4 py-4 sm:px-6">
                     <div className="min-w-0">
                         <p className="cjm-kicker"><TranslatedText>Administración de acceso</TranslatedText></p>
@@ -698,6 +756,8 @@ function UserModal({
 
                 <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
                     <div className="cjm-modal-body px-4 py-5 sm:px-6">
+                        {error && <div role="alert" className="cjm-alert cjm-alert-error mb-4">{error}</div>}
+                        <fieldset disabled={saving} className="min-w-0 border-0 p-0">
                         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                             <LocalizedElement><FormField label="Usuario" required>
                                 <input
@@ -807,6 +867,7 @@ function UserModal({
                                 onReset={onRouteAccessReset}
                             />
                         )}
+                        </fieldset>
                     </div>
 
                     <div className="cjm-modal-footer grid grid-cols-1 gap-2 border-t px-4 py-4 sm:flex sm:justify-end sm:px-6">

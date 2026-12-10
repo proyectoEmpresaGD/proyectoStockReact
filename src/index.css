@@ -1456,6 +1456,30 @@ textarea {
   box-shadow: var(--cjm-shadow) !important;
 }
 
+/* Notificaciones globales: el contenedor vive fuera del área autenticada. */
+.Toastify__toast.cjm-toast {
+  padding-inline-end: 2.5rem;
+  overflow-wrap: anywhere;
+  --toastify-icon-color-success: #17634e;
+  --toastify-icon-color-warning: #805016;
+  --toastify-icon-color-error: #a12e31;
+  --toastify-icon-color-info: #315d85;
+}
+:root[data-theme='dark'] .cjm-toast {
+  --toastify-icon-color-success: #a2e3c9;
+  --toastify-icon-color-warning: #f7d49a;
+  --toastify-icon-color-error: #ffc0c1;
+  --toastify-icon-color-info: #9dbbd9;
+}
+.cjm-toast .Toastify__close-button {
+  min-width: 24px;
+  min-height: 24px;
+}
+.cjm-toast .Toastify__close-button:focus-visible {
+  outline: 2px solid var(--cjm-primary-deep);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .Toastify__toast-container {
   width: min(390px, calc(100vw - 1rem));
 }

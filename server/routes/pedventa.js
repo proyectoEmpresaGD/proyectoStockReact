@@ -1,3 +1,4 @@
+import { requireAdmin } from '../middlewares/requireAdmin.js';
 import { Router } from 'express';
 import { PedVentaController } from '../controllers/pedventa.js';
 import { requireRouteAccess, requireAnyRouteAccess } from '../middlewares/requireRouteAccess.js';
@@ -15,10 +16,11 @@ export const createPedVentaRouter = () => {
 
     // El contador de pedidos del inicio también lo consultan usuarios del área de ventas.
     router.get('/', canReadOrders, controller.getAll.bind(controller));
+    router.get('/count', canReadOrders, controller.getCount.bind(controller));
     router.get('/client/:codclien', canAccessClients, controller.getByClient.bind(controller));
-    router.post('/', canAccessClients, controller.create.bind(controller));
-    router.patch('/:id', canAccessClients, controller.update.bind(controller));
-    router.delete('/:id', canAccessClients, controller.delete.bind(controller));
+    router.post('/', canAccessClients, requireAdmin, controller.create.bind(controller));
+    router.patch('/:id', canAccessClients, requireAdmin, controller.update.bind(controller));
+    router.delete('/:id', canAccessClients, requireAdmin, controller.delete.bind(controller));
 
     return router;
 };

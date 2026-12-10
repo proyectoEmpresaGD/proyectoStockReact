@@ -1,8 +1,9 @@
+import { isCurrentSession } from '../services/sessionCredentials.js';
 import { isTransientDatabaseError } from '../db/postgresResilience.js';
 
 /** Inyección de dependencias para comprobar permisos sin necesitar PostgreSQL. */
 export const createAuthMiddleware = ({ verifyToken, findUser }) => async (req, res, next) => {
-  const token = req.headers?.authorization?.split(' ')[1];
+  const token = /^Bearer ([^\s]+)$/i.exec(req.headers?.authorization || '')?.[1];
   if (!token) return res.status(401).json({ message: 'Unauthorized: No token provided' });
 
   let decoded;
@@ -13,11 +14,14 @@ export const createAuthMiddleware = ({ verifyToken, findUser }) => async (req, r
   }
 
   try {
+    if (decoded?.kind === 'refresh' || typeof decoded?.sid !== 'string' || !decoded.id) return res.status(401).json({ message: 'Session revoked' });
     const user = await findUser(decoded.id);
     if (!user) return res.status(401).json({ message: 'User not found' });
-    if (user.active_session === false) return res.status(401).json({ message: 'Session revoked' });
-    // Conservamos el objeto de usuario completo, incluyendo route_access.
-    req.user = user;
+    if (!isCurrentSession(user, decoded.sid)) return res.status(401).json({ message: 'Session revoked' });
+    // Conservar permisos y datos de negocio, no credenciales de almacenamiento.
+    const { password, refresh_token, ...safeUser } = user;
+    req.user = safeUser;
+    req.sessionId = decoded.sid;
     return next();
   } catch (error) {
     if (isTransientDatabaseError(error)) {

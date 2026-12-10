@@ -7,6 +7,7 @@ import { AuthProvider, useAuthContext } from './Auth/AuthContext.jsx';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext.jsx';
 import { ThemeProvider, useThemePreference } from './theme/ThemeContext.jsx';
 import { userCanAccessRoute } from './utils/roleAccessConfig.js';
+import { canAccessSgaPreview } from './sga/sgaPreviewAccess.js';
 import ProtectedRoute from './Auth/ProtectedRoute.jsx';
 import Sidebar from './components/navbar';
 import Header from './components/header';
@@ -67,7 +68,7 @@ const PageLoader = () => {
   <div className="flex min-h-[60vh] items-center justify-center px-4" role="status" aria-live="polite">
     <div className="cjm-panel cjm-hero w-full max-w-sm rounded-3xl px-8 py-8 text-center">
       <BrandMark className="mx-auto h-14 w-14" />
-      <div className="mx-auto mt-6 h-9 w-9 animate-spin rounded-full border-[3px] border-[var(--cjm-border)] border-t-[var(--cjm-primary)]" aria-hidden="true" />
+      <div className="mx-auto mt-6 h-9 w-9 cjm-page-loader-spinner animate-spin rounded-full border-[3px] border-[var(--cjm-border)] border-t-[var(--cjm-primary)]" aria-hidden="true" />
       <h2 className="mt-5 text-lg font-semibold tracking-tight app-text">{t('Preparando el módulo')}</h2>
       <p className="cjm-muted mt-2 text-sm">CJM Stock &amp; Operations</p>
     </div>
@@ -78,7 +79,8 @@ const PageLoader = () => {
 function WarehouseLanding() {
   const { user } = useAuthContext();
   const role = String(user?.role || '').trim().toLowerCase();
-  if (role === 'almacen' && userCanAccessRoute(role, '/sga', user?.route_access)) {
+  // La ruta configurada no basta durante la fase SGA exclusiva de administradores.
+  if (role === 'almacen' && canAccessSgaPreview(user) && userCanAccessRoute(role, '/sga', user?.route_access)) {
     return <Navigate to="/sga" replace />;
   }
   return <Home />;
@@ -86,6 +88,7 @@ function WarehouseLanding() {
 
 function AppContent() {
   const { theme } = useThemePreference();
+  const { t } = useLanguage();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const toggleSidebar = () => setSidebarOpen((prev) => !prev);
@@ -112,12 +115,21 @@ function AppContent() {
             path="/*"
             element={
               <ProtectedRoute>
-                <div className="flex min-h-screen app-bg app-text">
+                <div className="cjm-design-2026 flex min-h-screen app-bg app-text">
+                  {/* Botón, no ancla: HashRouter interpreta #fragmentos como rutas. */}
+                  <button
+                    type="button"
+                    className="cjm-skip-link"
+                    onClick={() => document.getElementById('main-content')?.focus()}
+                  >
+                    {t('Ir al contenido principal')}
+                  </button>
                   <Sidebar sidebarOpen={sidebarOpen} closeSidebar={closeSidebar} />
 
-                  <div className="h-screen min-w-0 flex-1 overflow-y-auto app-bg pt-20 md:pl-64">
+                  <div className="cjm-app-scroll h-screen min-w-0 flex-1 overflow-y-auto app-bg pt-20 md:pl-64">
                     <Header
                       toggleSidebar={toggleSidebar}
+                      sidebarOpen={sidebarOpen}
                     />
 
                     <main id="main-content" tabIndex="-1">

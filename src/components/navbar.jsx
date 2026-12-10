@@ -1,6 +1,6 @@
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import React, { useMemo, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
     FaUsers,
     FaCog,
@@ -29,6 +29,8 @@ import { userCanAccessRoute } from '../utils/roleAccessConfig';
 import useVacationModuleAccess from '../hooks/useVacationModuleAccess';
 import { canAccessSgaPreview } from '../sga/sgaPreviewAccess.js';
 import { useLanguage } from '../i18n/LanguageContext.jsx';
+import { keepFocusInside } from '../utils/keyboardFocus.js';
+import { searchMenuSections } from '../features/navigation/menuSearch.js';
 
 // Evita "magic numbers": sidebar fijo 16rem = w-64 / pl-64
 export const SIDEBAR_WIDTH_CLASS = 'md:pl-64';
@@ -38,8 +40,13 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
     const [dropdownOpen, setDropdownOpen] = useState('');
     const [subDropdownOpen, setSubDropdownOpen] = useState('');
     const [searchTerm, setSearchTerm] = useState('');
+    const navigationRef = useRef(null);
+    const searchRef = useRef(null);
+    const latestCloseSidebar = useRef(closeSidebar);
+    latestCloseSidebar.current = closeSidebar;
     const { user } = useAuthContext();
     const { t } = useLanguage();
+    const location = useLocation();
     const { canAccess: canAccessVacations } = useVacationModuleAccess();
     const toggleDropdown = (section) => {
         setDropdownOpen((prev) => (prev === section ? '' : section));
@@ -49,9 +56,6 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
     const toggleSubDropdown = (key) => {
         setSubDropdownOpen((prev) => (prev === key ? '' : key));
     };
-
-    const matchesSearch = (text) =>
-        [text || '', t(text || '')].some((candidate) => candidate.toLowerCase().includes(searchTerm.toLowerCase()));
 
     const roleMatchesStaticRoles = (role, allowedRoles) => {
         if (!Array.isArray(allowedRoles)) return true;
@@ -79,28 +83,6 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
 
             return userCanAccessRoute(role, link.to, user?.route_access);
         });
-    };
-
-    // En Documentos: permite que el buscador encuentre también sublinks
-    const filterDocumentosBySearch = (docLinks) => {
-        if (!searchTerm) return docLinks;
-
-        return docLinks
-            .map((group) => {
-                if (!group.subheader) return group;
-
-                const sublinks = Array.isArray(group.sublinks) ? group.sublinks : [];
-                const filteredSublinks = sublinks.filter((s) => matchesSearch(s.label));
-
-                if (matchesSearch(group.label)) return group;
-
-                if (filteredSublinks.length > 0) {
-                    return { ...group, sublinks: filteredSublinks };
-                }
-
-                return null;
-            })
-            .filter(Boolean);
     };
 
     const sections = useMemo(
@@ -285,8 +267,70 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                 links: [{ to: 'https://www.cjmw.eu/#/', label: 'Página Web', external: true }]
             }
         ],
-        [user?.role, canAccessVacations]
+        [user, canAccessVacations]
     );
+
+    const accessibleSections = user?.role ? sections.map((section) => ({
+        ...section,
+        links: filterLinksByRole(section.links || []).map((group) => {
+            if (!group.subheader) return group;
+            const sublinks = filterLinksByRole(Array.isArray(group.sublinks) ? group.sublinks : []);
+            return sublinks.length ? { ...group, sublinks } : null;
+        }).filter(Boolean),
+    })) : [];
+    const visibleSections = searchMenuSections(accessibleSections, searchTerm, t);
+    const searching = Boolean(searchTerm.trim());
+    const clearSearch = () => {
+        setSearchTerm('');
+        searchRef.current?.focus();
+    };
+    const followLink = () => {
+        setSearchTerm('');
+        closeSidebar();
+    };
+    useEffect(() => { setSearchTerm(''); }, [user?.id]);
+
+    // Al navegar, mantener desplegado el grupo que contiene la ruta actual.
+    // No se altera el filtrado de permisos ni se fuerza la apertura de otros módulos.
+    useEffect(() => {
+        const active = sections.find((section) => section.links?.some((link) =>
+            link.to === location.pathname || link.sublinks?.some((sublink) => sublink.to === location.pathname)
+        ));
+        if (active) {
+            setDropdownOpen(active.dropdown);
+            const group = active.links?.find((link) =>
+                link.sublinks?.some((sublink) => sublink.to === location.pathname)
+            );
+            if (group) setSubDropdownOpen(`documentos-${group.label}`);
+        }
+    }, [location.pathname, sections]);
+
+    // Menú móvil: foco inicial, Tab dentro del panel, Escape y retorno al botón
+    // de apertura. En escritorio se mantiene la navegación normal del documento.
+    useEffect(() => {
+        if (!sidebarOpen || !window.matchMedia('(max-width: 767px)').matches) return undefined;
+        const media = window.matchMedia('(max-width: 767px)');
+        const opener = document.activeElement;
+        const onResize = (event) => { if (!event.matches) latestCloseSidebar.current(); };
+        media.addEventListener('change', onResize);
+        const nav = navigationRef.current;
+        nav?.querySelector('[data-cjm-menu-close]')?.focus();
+        const onKeyDown = (event) => {
+            if (!window.matchMedia('(max-width: 767px)').matches) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                latestCloseSidebar.current();
+            } else if (event.key === 'Tab') {
+                keepFocusInside(event, nav);
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('keydown', onKeyDown);
+            media.removeEventListener('change', onResize);
+            if (opener?.isConnected && media.matches) opener.focus();
+        };
+    }, [sidebarOpen]);
 
     const username = String(user?.username || 'Usuario').trim();
     const displayRole = String(user?.role || 'usuario')
@@ -296,115 +340,113 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
     return (
         <>
             {/* Overlay móvil */}
-            <div
+            <button
+                type="button"
+                aria-label={t('Cerrar menú lateral')}
+                tabIndex={-1}
                 className={`fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] ${sidebarOpen ? 'block' : 'hidden'} md:hidden`}
                 onClick={closeSidebar}
             />
 
             <nav
+                id="cjm-primary-navigation"
+                ref={navigationRef}
+                aria-label={t('Navegación principal')}
                 className={[
                     'fixed',
                     SIDEBAR_TOP_OFFSET_CLASS,
                     'cjm-sidebar bottom-0 left-0 z-50 w-[88vw] max-w-[320px] border-r shadow-[18px_0_45px_-34px_rgba(15,23,42,0.55)] backdrop-blur-xl md:w-64',
                     'transform transition-transform duration-300 flex flex-col',
-                    sidebarOpen ? 'translate-x-0' : '-translate-x-full',
+                    sidebarOpen ? 'translate-x-0 visible' : '-translate-x-full invisible md:visible',
                     'md:translate-x-0'
                 ].join(' ')}
             >
                 <button
+                    type="button"
                     onClick={closeSidebar}
+                    data-cjm-menu-close
                     className="cjm-icon-button absolute right-4 top-4 rounded-xl p-2 md:hidden"
                     aria-label={t('Cerrar sidebar')}
                 >
                     <FaTimes />
                 </button>
 
-                <div className="shrink-0 border-b border-slate-100 px-4 pb-4 pt-5">
+                <div className="cjm-nav-heading shrink-0 border-b px-4 pb-3 pt-4">
                     <div className="mb-3 pr-10 md:pr-0">
                         <p className="cjm-kicker">{t('Navegación')}</p>
-                        <p className="mt-1 text-xs text-slate-400">{t('Acceso rápido a los módulos')}</p>
+                        <p className="cjm-muted mt-1 text-xs">{t('Acceso rápido a los módulos')}</p>
                     </div>
+                    <div className="cjm-nav-search relative">
                     <label className="relative block">
                         <span className="sr-only">{t('Buscar en el menú')}</span>
                         <FaSearch className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400" />
                         <input
-                            type="text"
+                            type="search"
+                            ref={searchRef}
                             placeholder={t('Buscar módulo...')}
-                            className="cjm-input rounded-xl py-2.5 pl-10 pr-3 text-sm"
+                            className="cjm-input rounded-xl py-2.5 pl-10 pr-12 text-sm"
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                         />
                     </label>
+                    {searchTerm && <button type="button" className="cjm-nav-clear" onClick={clearSearch} aria-label={t('Limpiar búsqueda del menú')}><FaTimes aria-hidden="true" /></button>}
+                    </div>
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto pb-10">
-                    <ul className="mt-2 space-y-1.5 px-3">
-                        {sections.map((section, index) => {
-                            const role = user?.role;
-
-                            if (!role) return null;
-
-                            const links = Array.isArray(section.links) ? section.links : [];
-                            const roleFiltered = filterLinksByRole(links);
-
-                            const accessibleDocumentGroups = section.dropdown === 'documentos'
-                                ? roleFiltered
-                                    .map((group) => {
-                                        if (!group.subheader) return group;
-                                        const sublinks = filterLinksByRole(Array.isArray(group.sublinks) ? group.sublinks : []);
-                                        return sublinks.length > 0 ? { ...group, sublinks } : null;
-                                    })
-                                    .filter(Boolean)
-                                : roleFiltered;
-
-                            const visibleLinks =
-                                section.dropdown === 'documentos'
-                                    ? filterDocumentosBySearch(accessibleDocumentGroups)
-                                    : accessibleDocumentGroups.filter((l) => matchesSearch(l.label));
-
-                            if (visibleLinks.length === 0) return null;
-
+                    <ul className="cjm-nav-list mt-2 space-y-1 px-3">
+                        {visibleSections.map((section) => {
+                            const visibleLinks = section.links;
+                            const expanded = dropdownOpen === section.dropdown || Boolean(searchTerm.trim());
                             return (
-                                <li key={index}>
-                                    <div
+                                <li key={section.dropdown}>
+                                    <button
+                                        type="button"
                                         onClick={() => toggleDropdown(section.dropdown)}
-                                        className="cjm-nav-section flex w-full cursor-pointer items-center rounded-xl px-3.5 py-3 text-sm font-medium transition-all duration-200 sm:px-4"
+                                        disabled={searching}
+                                        aria-expanded={expanded}
+                                        aria-controls={`cjm-nav-panel-${section.dropdown}`}
+                                        className={`cjm-nav-section flex w-full cursor-pointer items-center rounded-xl px-3.5 py-3 text-left text-sm font-medium transition-all duration-200 sm:px-4 ${expanded ? 'cjm-nav-section-open' : ''}`}
                                     >
                                         {section.icon}
                                         <span>{t(section.label)}</span>
                                         <FaChevronDown
-                                            className={`ml-auto transition-transform duration-200 ${dropdownOpen === section.dropdown ? 'rotate-180' : ''
+                                            aria-hidden="true"
+                                            className={`ml-auto transition-transform duration-200 ${expanded ? 'rotate-180' : ''
                                                 }`}
                                         />
-                                    </div>
+                                    </button>
 
-                                    {dropdownOpen === section.dropdown && (
-                                        <ul className="mt-2 space-y-2 pb-5 pl-4 pr-3">
+                                    {expanded && (
+                                        <ul id={`cjm-nav-panel-${section.dropdown}`} className="cjm-nav-sublist mt-1 space-y-1 pb-3 pl-3 pr-1">
                                             {section.dropdown === 'documentos' ? (
-                                                visibleLinks.map((group, idx) => {
-                                                    const key = `documentos-${idx}`;
-                                                    const sublinks = filterLinksByRole(
-                                                        Array.isArray(group.sublinks) ? group.sublinks : []
-                                                    );
+                                                visibleLinks.map((group) => {
+                                                    const key = `documentos-${group.label}`;
+                                                    const subPanelOpen = subDropdownOpen === key || Boolean(searchTerm.trim());
+                                                    const sublinks = group.sublinks || [];
 
                                                     return (
                                                         <li key={key}>
-                                                            <div
+                                                            <button
+                                                                type="button"
                                                                 onClick={() => toggleSubDropdown(key)}
-                                                                className="cjm-nav-section flex cursor-pointer select-none items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold uppercase tracking-wide"
+                                                                disabled={searching}
+                                                                aria-expanded={subDropdownOpen === key || Boolean(searchTerm.trim())}
+                                                                aria-controls={`cjm-doc-panel-${key}`}
+                                                                className="cjm-nav-section flex w-full cursor-pointer select-none items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide"
                                                             >
                                                                 <span>{t(group.label)}</span>
                                                                 <FaChevronDown
-                                                                    className={`transition-transform duration-200 ${subDropdownOpen === key ? 'rotate-180' : ''
+                                                                    aria-hidden="true"
+                                                                    className={`transition-transform duration-200 ${subDropdownOpen === key || searchTerm.trim() ? 'rotate-180' : ''
                                                                         }`}
                                                                 />
-                                                            </div>
+                                                            </button>
 
                                                             <div
-                                                                className={`pl-4 mt-2 pr-2 pb-2 overflow-y-auto transition-all duration-300 ease-out ${subDropdownOpen === key
-                                                                    ? 'max-h-64 opacity-100 translate-y-0'
-                                                                    : 'max-h-0 opacity-0 -translate-y-1 pointer-events-none'
-                                                                    }`}
+                                                                id={`cjm-doc-panel-${key}`}
+                                                                hidden={!subPanelOpen}
+                                                                className="cjm-nav-document-panel pl-3 mt-1 pr-1 pb-2"
                                                             >
                                                                 <ul className="space-y-2">
                                                                     {sublinks.length > 0 ? (
@@ -418,7 +460,7 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                                                                                             : 'cjm-nav-link'
                                                                                         } duration-200`
                                                                                     }
-                                                                                    onClick={closeSidebar}
+                                                                                    onClick={followLink}
                                                                                 >
                                                                                     {sublink.icon}
                                                                                     {t(sublink.label)}
@@ -442,7 +484,7 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 className="cjm-nav-link flex items-center rounded-xl px-3.5 py-3 text-sm transition-all duration-200 sm:px-4"
-                                                                onClick={closeSidebar}
+                                                                onClick={followLink}
                                                             >
                                                                 {link.icon}
                                                                 {t(link.label)}
@@ -456,7 +498,7 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                                                                         : 'cjm-nav-link'
                                                                     } duration-200`
                                                                 }
-                                                                onClick={closeSidebar}
+                                                                onClick={followLink}
                                                             >
                                                                 {link.icon}
                                                                 {t(link.label)}
@@ -471,6 +513,11 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                             );
                         })}
                     </ul>
+                    {searching && visibleSections.length === 0 && (
+                        <p className="cjm-muted px-5 py-4 text-sm" role="status">
+                            <TranslatedText>No hay módulos que coincidan con la búsqueda.</TranslatedText>
+                        </p>
+                    )}
                 </div>
 
                 <div className="cjm-sidebar-footer m-3 mt-0 flex shrink-0 items-center gap-3 rounded-2xl border p-3">
@@ -479,7 +526,7 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                     </span>
                     <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold text-slate-800">{username}</span>
-                        <span className="block truncate text-xs text-slate-400">{displayRole}</span>
+                        <span className="cjm-muted block truncate text-xs">{displayRole}</span>
                     </span>
                 </div>
             </nav>

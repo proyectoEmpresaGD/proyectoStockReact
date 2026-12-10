@@ -29,6 +29,8 @@ const quoteIdent = (identifier) => `"${String(identifier).replace(/"/g, '""')}"`
 export class StockModel {
     static FECHA_FALLBACK_MAX_CODES = Number(process.env.FECHA_FALLBACK_MAX_CODES || 250);
     static pgColsCacheByTable = new Map();
+    // Evita consultar information_schema varias veces al mismo tiempo en el arranque.
+    static pgColsInFlightByTable = new Map();
 
     static normalizeCode(value) {
         return String(value ?? '').trim();
@@ -55,19 +57,30 @@ export class StockModel {
         if (StockModel.pgColsCacheByTable.has(table)) {
             return StockModel.pgColsCacheByTable.get(table);
         }
+        if (StockModel.pgColsInFlightByTable.has(table)) {
+            return StockModel.pgColsInFlightByTable.get(table);
+        }
 
-        const { rows } = await pool.query(
-            `
+        // Comparte la consulta pendiente; los fallos NO se guardan para poder reintentar.
+        const loading = (async () => {
+            const { rows } = await pool.query(
+                `
         SELECT column_name
         FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = $1
       `,
-            [table]
-        );
-
-        const cols = new Set(rows.map((r) => String(r.column_name || '').trim().toLowerCase()).filter(Boolean));
-        StockModel.pgColsCacheByTable.set(table, cols);
-        return cols;
+                [table]
+            );
+            const cols = new Set(rows.map((r) => String(r.column_name || '').trim().toLowerCase()).filter(Boolean));
+            StockModel.pgColsCacheByTable.set(table, cols);
+            return cols;
+        })();
+        StockModel.pgColsInFlightByTable.set(table, loading);
+        try {
+            return await loading;
+        } finally {
+            StockModel.pgColsInFlightByTable.delete(table);
+        }
     }
 
     static pickColumn(cols, configured, fallbacks = []) {

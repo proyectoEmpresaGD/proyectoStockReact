@@ -79,6 +79,11 @@ export function createCommercialReportsRouter({ db = pool } = {}) {
     return res.json({ summary: report.summary, rows: report.rows.slice(0, 150), totalRows: report.totalRows,
       truncated: report.totalRows > 150, filters: report.filters, charts: commercialReportChartItems(report), brandRows: report.brandRows || [], brandCharts: report.brandCharts || [],
       mode: report.mode || null, monthly: report.monthly || [],
+      // Las series por representante ya están agregadas en la misma consulta
+      // autorizada. El detalle de clientes se incluye SOLO al filtrar territorio.
+      representativeMonthly: report.representativeMonthly || [],
+      inactiveClients: report.inactiveClients || [],
+      portfolioClients: report.portfolioClients || [],
       representativeRows: report.representativeRows?.slice(0, 150) || [],
       representativeTotalRows: report.representativeRows?.length || 0,
       missingInvoices: report.missingInvoices?.slice(0, 150) || [],

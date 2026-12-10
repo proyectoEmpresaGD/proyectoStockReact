@@ -1,11 +1,13 @@
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
 import React from 'react';
+import { QueryError } from '../../common/QueryState.jsx';
 import { AlertTriangle, BellRing, CalendarDays, CheckCircle2, Plus, StickyNote } from 'lucide-react';
 import { EmptyAgenda, LoadingPanel, MetricCard, VisitCard } from './AgendaUI';
 import { formatDayLabel } from './agendaUtils';
 
-export default function AgendaToday({ overview, loading, onVisit, onNewVisit, onNewNote, onOpenTab, onReminderAction }) {
+export default function AgendaToday({ overview, loading, error, onRetry, onVisit, onNewVisit, onNewNote, onOpenTab, onReminderAction }) {
+    if (error) return <QueryError message="No se pudo cargar el resumen de la agenda." onRetry={onRetry} busy={loading} />;
     if (loading && !overview) return <LocalizedElement><LoadingPanel label="Preparando tu jornada…" /></LocalizedElement>;
     const data = overview || { counts: {}, overdue: [], today: [], upcoming: [], reminders: [] };
     return (

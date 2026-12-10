@@ -1,10 +1,11 @@
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, ShoppingCart, UploadCloud } from 'lucide-react';
 import PageShell from '../common/PageShell.jsx';
 import PageHeader from '../common/PageHeader.jsx';
 import { uploadIntrastatExcel } from '../services/intrastatClient.js';
+import { assertReportFile } from '../utils/reportDownload.js';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
 import { INTRASTAT_ACCEPT, validateIntrastatFile } from '../../shared/intrastatFileValidation.js';
 
@@ -19,7 +20,23 @@ function Intrastat() {
     const [errorGeneracion, setErrorGeneracion] = useState('');
     const [descargaCorrecta, setDescargaCorrecta] = useState('');
     const [analisisCompletado, setAnalisisCompletado] = useState(false);
-    const generandoRef = useRef(false);
+    const generandoRef = useRef(null);
+    const fileInputRef = useRef(null);
+
+    useEffect(() => {
+        setFile(null);
+        setErrores([]);
+        setFacturasIva([]);
+        setErrorGeneracion('');
+        setDescargaCorrecta('');
+        setAnalisisCompletado(false);
+        setLoading(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return () => {
+            generandoRef.current?.abort();
+            generandoRef.current = null;
+        };
+    }, [token]);
 
     /*
      * Contrato funcional conservado desde la versión anterior a la
@@ -35,6 +52,7 @@ function Intrastat() {
     };
 
     const cambiarArchivo = (event) => {
+        if (generandoRef.current) return;
         const seleccionado = event.target.files?.[0] || null;
         limpiarResultado();
         const validacion = validateIntrastatFile(seleccionado);
@@ -55,12 +73,18 @@ function Intrastat() {
             return;
         }
 
-        generandoRef.current = true;
+        const controller = new AbortController();
+        generandoRef.current = controller;
         setLoading(true);
         limpiarResultado();
 
         try {
-            const result = await uploadIntrastatExcel(file, tipo, mesIntrastat, token);
+            const result = await uploadIntrastatExcel(file, tipo, mesIntrastat, token, { signal: controller.signal });
+            if (controller.signal.aborted) return;
+            if (!Array.isArray(result?.facturasIvaIncorrecto) || !Array.isArray(result?.errores)
+                || [...result.facturasIvaIncorrecto, ...result.errores].some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                throw new Error('El servidor no ha devuelto un análisis de incidencias válido.');
+            }
             if (typeof result?.fileBase64 !== 'string' || !result.fileBase64) {
                 throw new Error('El servidor no ha devuelto el Excel generado. No se ha descargado ningún archivo.');
             }
@@ -71,14 +95,11 @@ function Intrastat() {
                 byteNumbers[i] = byteCharacters.charCodeAt(i);
             }
 
-            // El .xlsx descargado debe ser un libro ZIP de Excel, no un error convertido a fichero.
-            if (byteNumbers.length < 4 || byteNumbers[0] !== 0x50 || byteNumbers[1] !== 0x4b) {
-                throw new Error('El servidor ha devuelto un archivo con un formato incorrecto. No se ha descargado.');
-            }
-
             const blob = new Blob([byteNumbers], {
                 type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             });
+            await assertReportFile(blob, 'xlsx');
+            if (controller.signal.aborted) return;
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -97,16 +118,19 @@ function Intrastat() {
             setAnalisisCompletado(true);
             setDescargaCorrecta(`Archivo ${link.download} preparado. Comprueba la carpeta de descargas.`);
         } catch (error) {
+            if (controller.signal.aborted) return;
             console.error('Error generando Intrastat:', error);
             setErrorGeneracion(error?.message || 'No se ha podido generar el Intrastat.');
         } finally {
-            setLoading(false);
-            generandoRef.current = false;
+            if (generandoRef.current === controller) {
+                generandoRef.current = null;
+                setLoading(false);
+            }
         }
     };
 
     return (
-        <PageShell maxWidth="max-w-6xl">
+        <PageShell maxWidth="max-w-6xl" className="cjm-phase5d-intrastat">
             <LocalizedElement><PageHeader
                 eyebrow="Administración · Comercio exterior"
                 title="Generador Intrastat"
@@ -115,12 +139,13 @@ function Intrastat() {
             /></LocalizedElement>
 
             <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-                <section className="cjm-card rounded-3xl p-4 sm:p-6">
-                    <LocalizedElement><div className="cjm-segmented grid w-full grid-cols-2" aria-label="Tipo de declaración">
+                <section className="cjm-card rounded-3xl p-4 sm:p-6" aria-busy={loading}>
+                    <LocalizedElement><div className="cjm-segmented grid w-full grid-cols-2" role="group" aria-label="Tipo de declaración">
                         <button
                             type="button"
                             aria-pressed={tipo === 'ventas'}
-                            onClick={() => { setTipo('ventas'); limpiarResultado(); }}
+                            disabled={loading}
+                            onClick={() => { if (!generandoRef.current && tipo !== 'ventas') { setTipo('ventas'); limpiarResultado(); } }}
                         >
                             Ventas
                         </button>
@@ -128,7 +153,8 @@ function Intrastat() {
                         <button
                             type="button"
                             aria-pressed={tipo === 'compras'}
-                            onClick={() => { setTipo('compras'); limpiarResultado(); }}
+                            disabled={loading}
+                            onClick={() => { if (!generandoRef.current && tipo !== 'compras') { setTipo('compras'); limpiarResultado(); } }}
                         >
                             Compras
                         </button>
@@ -140,8 +166,9 @@ function Intrastat() {
                             <span className="flex min-w-0 rounded-xl border border-[var(--cjm-border)] bg-[var(--cjm-surface-muted)] px-3 py-2.5">
                                 <input
                                     type="month"
+                                    disabled={loading}
                                     value={mesIntrastat}
-                                    onChange={(event) => { setMesIntrastat(event.target.value); limpiarResultado(); }}
+                                    onChange={(event) => { if (!generandoRef.current) { setMesIntrastat(event.target.value); limpiarResultado(); } }}
                                     className="block w-full min-w-0 border-0 bg-transparent p-0 text-base outline-none"
                                 />
                             </span>
@@ -153,6 +180,8 @@ function Intrastat() {
                                 <UploadCloud className="h-4 w-4 shrink-0 text-[var(--cjm-primary)]" aria-hidden="true" />
                                 <input
                                     type="file"
+                                    ref={fileInputRef}
+                                    disabled={loading}
                                     accept={INTRASTAT_ACCEPT}
                                     onChange={cambiarArchivo}
                                     className="block min-w-0 flex-1 text-sm app-text file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--cjm-primary-soft)] file:px-3 file:py-2 file:font-semibold file:text-[var(--cjm-primary-deep)]"
@@ -168,13 +197,13 @@ function Intrastat() {
                     </div>
 
                     {errorGeneracion && (
-                        <div role="alert" className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+                        <div role="alert" className="cjm-intrastat-danger mt-5 flex items-start gap-3 rounded-xl border p-4 text-sm">
                             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-                            <div><strong>No se ha generado el archivo.</strong><p className="mt-1">{errorGeneracion}</p></div>
+                            <div><strong><TranslatedText>No se ha generado el archivo.</TranslatedText></strong><p className="mt-1"><TranslatedText>{errorGeneracion}</TranslatedText></p></div>
                         </div>
                     )}
                     {descargaCorrecta && (
-                        <div role="status" className="mt-5 flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">
+                        <div role="status" className="cjm-intrastat-success mt-5 flex items-start gap-3 rounded-xl border p-4 text-sm">
                             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
                             <p>{descargaCorrecta}</p>
                         </div>
@@ -192,7 +221,7 @@ function Intrastat() {
                             ) : (
                                 <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
                             )}
-                            {loading ? 'Generando...' : `Generar Intrastat ${tipo}`}
+                            <TranslatedText>{loading ? 'Generando...' : `Generar Intrastat ${tipo}`}</TranslatedText>
                         </button>
                     </div>
                 </section>
@@ -210,14 +239,14 @@ function Intrastat() {
 
             {analisisCompletado && (
                 <section className="cjm-card mt-6 overflow-hidden rounded-3xl" aria-labelledby="iva-results-title">
-                    <header className="flex items-start gap-3 border-b border-amber-200 bg-amber-50 px-4 py-4 sm:px-6">
-                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+                    <header className="flex items-start gap-3 cjm-intrastat-warning border-b px-4 py-4 sm:px-6">
+                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-current" aria-hidden="true" />
                         <div>
-                            <h2 id="iva-results-title" className="font-semibold text-amber-900">
+                            <h2 id="iva-results-title" className="font-semibold text-current">
                                 <TranslatedText>Facturas con IVA incorrecto</TranslatedText>
                             </h2>
                         </div>
-                        <span className="ml-auto rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                        <span className="ml-auto rounded-full px-2.5 py-1 text-xs font-bold text-current">
                             {facturasIva.length}
                         </span>
                     </header>
@@ -236,9 +265,9 @@ function Intrastat() {
                                     <table className="cjm-table">
                                         <thead>
                                             <tr>
-                                                <th><TranslatedText>Serie</TranslatedText></th>
-                                                <th><TranslatedText>Factura</TranslatedText></th>
-                                                <th><TranslatedText>IVA</TranslatedText></th>
+                                                <th scope="col"><TranslatedText>Serie</TranslatedText></th>
+                                                <th scope="col"><TranslatedText>Factura</TranslatedText></th>
+                                                <th scope="col"><TranslatedText>IVA</TranslatedText></th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -246,7 +275,7 @@ function Intrastat() {
                                                 <tr key={i}>
                                                     <td>{f.codserfacventa}</td>
                                                     <td>{f.nfacventa}</td>
-                                                    <td className="font-semibold text-red-600">{f.codigos_iva}</td>
+                                                    <td className="font-semibold cjm-intrastat-danger-text">{f.codigos_iva}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -269,7 +298,7 @@ function Intrastat() {
                                         </div>
                                         <div className="mt-3 border-t border-[var(--cjm-border)] pt-3">
                                             <p className="cjm-data-label"><TranslatedText>IVA</TranslatedText></p>
-                                            <p className="mt-1 font-semibold text-red-600">{f.codigos_iva}</p>
+                                            <p className="mt-1 font-semibold cjm-intrastat-danger-text">{f.codigos_iva}</p>
                                         </div>
                                     </article>
                                 ))}
@@ -279,16 +308,22 @@ function Intrastat() {
                 </section>
             )}
 
+            {analisisCompletado && errores.length === 0 && (
+                <div role="status" className="cjm-intrastat-success mt-6 rounded-xl border p-4 text-sm">
+                    <TranslatedText>No se han detectado descuadres en las facturas analizadas.</TranslatedText>
+                </div>
+            )}
+
             {errores.length > 0 && (
                 <section className="cjm-card mt-6 overflow-hidden rounded-3xl" aria-labelledby="difference-results-title">
-                    <header className="flex items-start gap-3 border-b border-red-200 bg-red-50 px-4 py-4 sm:px-6">
-                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-700" aria-hidden="true" />
+                    <header className="flex items-start gap-3 cjm-intrastat-danger border-b px-4 py-4 sm:px-6">
+                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-current" aria-hidden="true" />
                         <div>
-                            <h2 id="difference-results-title" className="font-semibold text-red-900">
+                            <h2 id="difference-results-title" className="font-semibold text-current">
                                 <TranslatedText>Facturas con descuadre</TranslatedText>
                             </h2>
                         </div>
-                        <span className="ml-auto rounded-full bg-red-100 px-2.5 py-1 text-xs font-bold text-red-800">
+                        <span className="ml-auto rounded-full px-2.5 py-1 text-xs font-bold text-current">
                             {errores.length}
                         </span>
                     </header>
@@ -298,10 +333,10 @@ function Intrastat() {
                             <table className="cjm-table">
                                 <thead>
                                     <tr>
-                                        <th><TranslatedText>Factura</TranslatedText></th>
-                                        <th className="text-right"><TranslatedText>Total Excel</TranslatedText></th>
-                                        <th className="text-right"><TranslatedText>Total BD</TranslatedText></th>
-                                        <th className="text-right"><TranslatedText>Diferencia</TranslatedText></th>
+                                        <th scope="col"><TranslatedText>Factura</TranslatedText></th>
+                                        <th scope="col" className="text-right"><TranslatedText>Total Excel</TranslatedText></th>
+                                        <th scope="col" className="text-right"><TranslatedText>Total BD</TranslatedText></th>
+                                        <th scope="col" className="text-right"><TranslatedText>Diferencia</TranslatedText></th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -310,7 +345,7 @@ function Intrastat() {
                                             <td>{error.factura}</td>
                                             <td className="text-right">{Number(error.totalExcel || 0).toFixed(2)}</td>
                                             <td className="text-right">{Number(error.totalBD || 0).toFixed(2)}</td>
-                                            <td className="text-right font-semibold text-red-600">
+                                            <td className="text-right font-semibold cjm-intrastat-danger-text">
                                                 {Number(error.diferencia || 0).toFixed(2)}
                                             </td>
                                         </tr>
@@ -337,7 +372,7 @@ function Intrastat() {
                                 </dl>
                                 <div className="mt-3 border-t border-[var(--cjm-border)] pt-3">
                                     <p className="cjm-data-label"><TranslatedText>Diferencia</TranslatedText></p>
-                                    <p className="mt-1 font-semibold text-red-600">
+                                    <p className="mt-1 font-semibold cjm-intrastat-danger-text">
                                         {Number(error.diferencia || 0).toFixed(2)}
                                     </p>
                                 </div>

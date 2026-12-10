@@ -76,9 +76,22 @@ function anadirHojaDatos(XLSX, libro, nombre, productos) {
   XLSX.utils.book_append_sheet(libro, ws, nombre);
 }
 
+function contarResumen(productos) {
+  // Solo una pasada por la exportación, manteniendo las mismas condiciones
+  // de pertenencia, disponibilidad y obsolescencia que el resumen previo.
+  const resultado = { libros: 0, carre: 0, perchas: 0, disponibles: 0, obsoletos: 0 };
+  for (const item of productos) {
+    if (item.categoria === 'libros') resultado.libros += 1;
+    if (item.categoria === 'carre') resultado.carre += 1;
+    if (item.categoria === 'perchas') resultado.perchas += 1;
+    if (item.stock_registrado && Number(item.stockactual) > 0) resultado.disponibles += 1;
+    if (item.obsoleto) resultado.obsoletos += 1;
+  }
+  return resultado;
+}
+
 function anadirResumen(XLSX, libro, productos, filtros, incluirObsoletos, fecha) {
-  const total = (categoria) => productos.filter((item) => item.categoria === categoria).length;
-  const disponibles = productos.filter((item) => item.stock_registrado && Number(item.stockactual) > 0).length;
+  const totales = contarResumen(productos);
   const datos = [
     ['CATÁLOGOS · EXPORTACIÓN', ''],
     ['Fecha de exportación', fecha],
@@ -90,11 +103,11 @@ function anadirResumen(XLSX, libro, productos, filtros, incluirObsoletos, fecha)
     ['', ''],
     ['RESUMEN DE PRODUCTOS', 'Cantidad'],
     ['Total de artículos', productos.length],
-    ['Libros', total('libros')],
-    ['Carré Game', total('carre')],
-    ['Perchas', total('perchas')],
-    ['Con stock', disponibles],
-    ['Obsoletos', productos.filter((item) => item.obsoleto).length],
+    ['Libros', totales.libros],
+    ['Carré Game', totales.carre],
+    ['Perchas', totales.perchas],
+    ['Con stock', totales.disponibles],
+    ['Obsoletos', totales.obsoletos],
     ['', ''],
     ['Notas', ''],
     ['En stock / Por servir', 'Datos del almacén 00'],

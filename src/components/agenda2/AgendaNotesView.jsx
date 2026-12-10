@@ -1,5 +1,6 @@
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
+import { QueryError } from '../../common/QueryState.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, FileText, Filter, Image as ImageIcon, Link2, Plus, Search, Star, UserRound } from 'lucide-react';
 import { agendaClient } from '../../services/agendaClient';
@@ -13,7 +14,8 @@ export default function AgendaNotesView({ token, refreshKey, onNote, onNewNote }
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
+    const [error, setError] = useState(false);
+    const [retry, setRetry] = useState(0);
     const [query, setQuery] = useState('');
     const [type, setType] = useState('');
     const [priority, setPriority] = useState('');
@@ -25,8 +27,8 @@ export default function AgendaNotesView({ token, refreshKey, onNote, onNewNote }
 
     useEffect(() => {
         const controller = new AbortController();
+        setLoading(true); setError(false);
         const timer = setTimeout(() => {
-            setLoading(true); setError('');
             agendaClient.listNotes(token, {
                 q: query,
                 type,
@@ -37,14 +39,16 @@ export default function AgendaNotesView({ token, refreshKey, onNote, onNewNote }
                 limit: PAGE_SIZE,
                 offset: (page - 1) * PAGE_SIZE,
             }, controller.signal).then((response) => {
-                setItems(response?.items || []);
+                if (controller.signal.aborted) return;
+                if (!Array.isArray(response?.items)) throw new Error("Invalid notes response");
+                setItems(response.items);
                 setTotal(response?.total || 0);
             }).catch((requestError) => {
-                if (requestError.name !== 'AbortError') setError(requestError.message);
-            }).finally(() => setLoading(false));
+                if (!controller.signal.aborted && requestError.name !== 'AbortError') setError(true);
+            }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
         }, query ? 280 : 0);
         return () => { clearTimeout(timer); controller.abort(); };
-    }, [featured, followUp, page, priority, query, refreshKey, state, token, type]);
+    }, [featured, followUp, page, priority, query, refreshKey, retry, state, token, type]);
 
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const typeMap = useMemo(() => Object.fromEntries(NOTE_TYPES.map((item) => [item.value, item.label])), []);
@@ -61,8 +65,7 @@ export default function AgendaNotesView({ token, refreshKey, onNote, onNewNote }
                 <button type="button" onClick={onNewNote} className="cjm-primary-button inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 font-semibold"><Plus size={18} /> <TranslatedText>Nueva nota</TranslatedText></button>
             </section>
 
-            {error && <div className="agenda2-error">{error}</div>}
-            {loading ? <LocalizedElement><LoadingPanel label="Cargando notas…" /></LocalizedElement> : items.length ? (
+            {error ? <QueryError message="No se pudieron cargar las notas." onRetry={() => setRetry(v => v + 1)} /> : loading ? <LocalizedElement><LoadingPanel label="Cargando notas…" /></LocalizedElement> : items.length ? (
                 <>
                     <section className="agenda2-notes-grid">
                         {items.map((note) => (

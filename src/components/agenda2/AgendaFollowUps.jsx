@@ -1,5 +1,6 @@
 import TranslatedText from '../../i18n/TranslatedText.jsx';
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
+import { QueryError } from '../../common/QueryState.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Filter, ListTodo, Search } from 'lucide-react';
 import { agendaClient } from '../../services/agendaClient';
@@ -9,7 +10,8 @@ import { isOverdue, toDate } from './agendaUtils';
 export default function AgendaFollowUps({ token, onVisit, onNote, initialPeriod = 'all' }) {
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
+    const [error, setError] = useState(false);
+    const [retry, setRetry] = useState(0);
     const [query, setQuery] = useState('');
     const [origin, setOrigin] = useState('');
     const [period, setPeriod] = useState(['all', 'overdue', 'week'].includes(initialPeriod) ? initialPeriod : 'all');
@@ -20,13 +22,17 @@ export default function AgendaFollowUps({ token, onVisit, onNote, initialPeriod 
 
     useEffect(() => {
         const controller = new AbortController();
-        setLoading(true); setError('');
+        setLoading(true); setError(false);
         agendaClient.followUps(token, { limit: 500 }, controller.signal)
-            .then((response) => setItems(response?.items || []))
-            .catch((requestError) => requestError.name !== 'AbortError' && setError(requestError.message))
-            .finally(() => setLoading(false));
+            .then((response) => {
+                if (controller.signal.aborted) return;
+                if (!Array.isArray(response?.items)) throw new Error("Invalid follow-up response");
+                setItems(response.items);
+            })
+            .catch((requestError) => { if (!controller.signal.aborted && requestError.name !== 'AbortError') setError(true); })
+            .finally(() => { if (!controller.signal.aborted) setLoading(false); });
         return () => controller.abort();
-    }, [token]);
+    }, [token, retry]);
 
     const filtered = useMemo(() => {
         const normalized = query.trim().toLowerCase();
@@ -51,9 +57,9 @@ export default function AgendaFollowUps({ token, onVisit, onNote, initialPeriod 
     return (
         <div className="grid gap-5">
             <section className="agenda2-metrics-grid agenda2-metrics-compact">
-                <LocalizedElement><MetricCard icon={ListTodo} label="Total pendientes" value={items.length} detail="Visitas vencidas y próximas acciones" /></LocalizedElement>
-                <LocalizedElement><MetricCard icon={Filter} label="Atrasados" value={overdueCount} detail="Necesitan atención" tone="danger" onClick={() => setPeriod('overdue')} /></LocalizedElement>
-                <LocalizedElement><MetricCard icon={CheckCircle2} label="Próximos 7 días" value={thisWeekCount} detail="Planificados esta semana" tone="success" onClick={() => setPeriod('week')} /></LocalizedElement>
+                <LocalizedElement><MetricCard icon={ListTodo} label="Total pendientes" value={loading || error ? "—" : items.length} detail="Visitas vencidas y próximas acciones" /></LocalizedElement>
+                <LocalizedElement><MetricCard icon={Filter} label="Atrasados" value={loading || error ? "—" : overdueCount} detail="Necesitan atención" tone="danger" onClick={() => setPeriod('overdue')} /></LocalizedElement>
+                <LocalizedElement><MetricCard icon={CheckCircle2} label="Próximos 7 días" value={loading || error ? "—" : thisWeekCount} detail="Planificados esta semana" tone="success" onClick={() => setPeriod('week')} /></LocalizedElement>
             </section>
 
             <section className="agenda2-filter-bar">
@@ -62,11 +68,10 @@ export default function AgendaFollowUps({ token, onVisit, onNote, initialPeriod 
                 <label><select value={period} onChange={(event) => setPeriod(event.target.value)}><option value="all"><TranslatedText>Cualquier fecha</TranslatedText></option><option value="overdue"><TranslatedText>Atrasados</TranslatedText></option><option value="week"><TranslatedText>Próximos 7 días</TranslatedText></option></select></label>
             </section>
 
-            {error && <div className="agenda2-error">{error}</div>}
             <section className="agenda2-section-card">
-                <div className="agenda2-card-header"><div><p className="cjm-kicker"><TranslatedText>Trabajo pendiente</TranslatedText></p><h2><TranslatedText>Seguimientos</TranslatedText></h2></div><span className="agenda2-count">{filtered.length}</span></div>
+                <div className="agenda2-card-header"><div><p className="cjm-kicker"><TranslatedText>Trabajo pendiente</TranslatedText></p><h2><TranslatedText>Seguimientos</TranslatedText></h2></div><span className="agenda2-count">{loading || error ? "—" : filtered.length}</span></div>
                 <div className="agenda2-card-content">
-                    {loading ? <LoadingPanel /> : filtered.length ? <div className="grid gap-3 lg:grid-cols-2">{filtered.map((item) => <FollowUpCard key={`${item.origen}-${item.origen_id}`} item={item} onClick={() => item.origen === 'visita' ? onVisit?.({ id: item.origen_id }) : onNote?.({ id: item.origen_id })} />)}</div> : <LocalizedElement><EmptyAgenda icon={ListTodo} title="No hay seguimientos con estos filtros" description="Aquí aparecerán las visitas vencidas y las próximas acciones de visitas o notas." /></LocalizedElement>}
+                    {error ? <QueryError message="No se pudieron cargar los seguimientos." onRetry={() => setRetry(v => v + 1)} /> : loading ? <LoadingPanel /> : filtered.length ? <div className="grid gap-3 lg:grid-cols-2">{filtered.map((item) => <FollowUpCard key={`${item.origen}-${item.origen_id}`} item={item} onClick={() => item.origen === 'visita' ? onVisit?.({ id: item.origen_id }) : onNote?.({ id: item.origen_id })} />)}</div> : <LocalizedElement><EmptyAgenda icon={ListTodo} title="No hay seguimientos con estos filtros" description="Aquí aparecerán las visitas vencidas y las próximas acciones de visitas o notas." /></LocalizedElement>}
                 </div>
             </section>
         </div>

@@ -1,3 +1,5 @@
+import { escapeHtml } from "./services/feriasRules.js";
+import { securityHeaders } from "./middlewares/securityHeaders.js";
 import { createFeriasRouter } from './routes/ferias.js';
 import { createExpenseTestsRouter } from './routes/expenseTests.js';
 import { isTransientDatabaseError } from './db/postgresResilience.js';
@@ -15,7 +17,6 @@ import authRouter from "./routes/auth.js";
 import { corsMiddleware } from "./middlewares/cors.js";
 import { authMiddleware } from "./middlewares/authMiddleware.js";
 import { fileURLToPath } from "url";
-import path from "path";
 import { dirname, join } from "path";
 import "dotenv/config";
 import { createLibroRouter } from "./routes/libros.js";
@@ -40,11 +41,13 @@ import { createSgaCdiTestRouter } from "./routes/sgaCdiTest.js";
 import { createSgaCdiLogisticsRouter } from "./routes/sgaCdiLogistics.js";
 import { ensureJornadaSchema } from "./services/jornadaMigrations.js";
 import { ensureUserAccessSchema } from "./services/userAccessMigrations.js";
+import { getSchemaMode } from "./services/schemaMode.js";
 import { fetchAllowedImage, parseAllowedImageProxyUrl } from "./utils/imageProxy.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const app = express();
+const schemaMode = getSchemaMode();
 app.disable("x-powered-by");
 
 function cronAuthMiddleware(req, res, next) {
@@ -72,7 +75,10 @@ function cronAuthMiddleware(req, res, next) {
   next();
 }
 
-// ✅ CORS SIEMPRE lo primero
+// Cabeceras antes de CORS para cubrir también errores y preflight.
+app.use(securityHeaders);
+
+// CORS antes de parsers y rutas.
 const corsHandler = corsMiddleware();
 app.use(corsHandler);
 app.options("*", corsHandler);
@@ -80,19 +86,32 @@ app.options("*", corsHandler);
 // Sandbox protegido antes del parser general (fotos limitadas a 3 MB).
 app.use('/api/expense-tests', authMiddleware, createExpenseTestsRouter({ pool }));
 
-// Fotos de tarjetas: autorización y límite de JSON específico ANTES del
 // parser general de Express (100 KB), que de otro modo rechaza los JPG en base64.
 // No aumentar el límite para el resto de la API.
-app.use('/api/ferias/tarjeta/leer', authMiddleware, json({ limit: '1mb' }));
+app.use('/api/ferias/tarjeta/leer', authMiddleware, json({ limit: '2mb', inflate: false }));
 // Mensaje estructurado cuando se intenta enviar una foto demasiado pesada.
 app.use((err, req, res, next) => {
   if (req.path === '/api/ferias/tarjeta/leer' && err?.type === 'entity.too.large') {
-    return res.status(413).json({ code: 'FERIAS_IMAGEN_GRANDE', message: 'La foto ocupa demasiado. Hazla más cerca, con buena luz, o utiliza los campos manuales.' });
+    return res.status(413).json({ code: 'FERIAS_IMAGEN_GRANDE', message: 'Las fotos ocupan demasiado. Hazla más cerca, con buena luz, o utiliza los campos manuales.' });
   }
   return next(err);
 });
 // ✅ Body parser después
-app.use(json());
+app.use(json({ inflate: false }));
+// Un body inválido debe tener una respuesta explícita; nunca llegar como 500
+// al gestor global ni ejecutar los controladores de la API.
+app.use((err, req, res, next) => {
+  if (err?.type === 'encoding.unsupported') {
+    return res.status(415).json({ code: 'JSON_ENCODING_UNSUPPORTED', message: 'Envía JSON sin compresión.' });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ code: 'JSON_TOO_LARGE', message: 'La petición supera el tamaño permitido.' });
+  }
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ code: 'JSON_INVALID', message: 'El cuerpo JSON no es válido.' });
+  }
+  return next(err);
+});
 
 // ✅ Static (solo si lo necesitas)
 app.use(express.static(join(__dirname, "web")));
@@ -113,19 +132,17 @@ app.use("/api/auth", authRouter);
 // Los permisos individuales por ruta se guardan en usuarios.route_access.
 // La migración es aditiva y no cambia el comportamiento de ningún usuario existente.
 try {
-  await ensureUserAccessSchema(pool);
-  console.log("✅ Permisos por usuario: esquema preparado.");
+  await ensureUserAccessSchema(pool, { mode: schemaMode });
+  console.log(`✅ Permisos por usuario: esquema ${schemaMode === 'verify' ? 'verificado' : 'preparado'}.`);
 } catch (error) {
   console.error("❌ Permisos por usuario: no se pudo preparar el esquema:", error);
 }
 
-// Jornada necesita su esquema antes de atender peticiones.
-// Se intenta preparar en el arranque y el propio router vuelve a comprobarlo
 // como segunda barrera. El advisory lock de PostgreSQL evita carreras entre
 // varias instancias del servidor.
 try {
-  await ensureJornadaSchema(pool);
-  console.log("✅ Jornada V4: esquema de base de datos preparado. API /api/jornada/meta disponible.");
+  await ensureJornadaSchema(pool, { mode: schemaMode });
+  console.log(`✅ Jornada V4: esquema ${schemaMode === 'verify' ? 'verificado' : 'preparado'}. API /api/jornada/meta disponible.`);
 } catch (error) {
   console.error("❌ Jornada: no se pudo preparar el esquema al arrancar:", error);
   // No derribamos toda la API porque otros módulos pueden seguir funcionando.
@@ -166,7 +183,8 @@ app.use("/api/verify", createVerifyRouter());
 app.use("/api/vacaciones", authMiddleware, createVacacionesRouter());
 app.use("/api/analytics", authMiddleware, createAnalyticsRouter());
 app.use("/api/intrastat", authMiddleware, createIntrastatRouter());
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// No hay consumidores de esta ruta estática en el código actual.
+// Los adjuntos privados deben servirse mediante autorización por recurso.
 // Email transporter
 const transporter = nodemailer.createTransport({
   host: "send.one.com",
@@ -220,9 +238,9 @@ async function sendWeeklyVisitsEmail() {
     for (const [email, list] of Object.entries(byEmail)) {
       let html = `<h1>Visitas Próxima Semana</h1>`;
       list.forEach((v) => {
-        html += `<p><strong>Cliente:</strong> ${v.cliente_nombre}<br/>
-                 <strong>Fecha:</strong> ${new Date(v.fecha).toLocaleString()}<br/>
-                 <strong>Creado por:</strong> ${v.creado_por}</p><hr/>`;
+        html += `<p><strong>Cliente:</strong> ${escapeHtml(v.cliente_nombre)}<br/>
+                 <strong>Fecha:</strong> ${escapeHtml(new Date(v.fecha).toLocaleString())}<br/>
+                 <strong>Creado por:</strong> ${escapeHtml(v.creado_por)}</p><hr/>`;
       });
 
       await transporter.sendMail({
@@ -296,7 +314,7 @@ app.get('/api/proxy', async (req, res) => {
 
 // Global error handler
 app.use((err, req, res, next) => {
-  console.error(err.stack);
+  console.error("[api] Error no controlado");
   if (res.headersSent) return next(err);
   if (isTransientDatabaseError(err)) {
     res.set('Retry-After', '2');

@@ -1,12 +1,15 @@
 import { Router } from 'express';
+import { createLoginRateLimit } from '../middlewares/loginRateLimit.js';
+import { preventAuthCaching } from '../middlewares/securityHeaders.js';
 import { AuthController } from '../controllers/auth.js';
 import { authMiddleware } from '../middlewares/authMiddleware.js';
 import { requireAdmin } from '../middlewares/requireAdmin.js';
 import { profileImageUpload, profileImageUploadError } from '../middlewares/profileImageUpload.js';
 
 const authRouter = Router();
+authRouter.use(preventAuthCaching);
 
-authRouter.post('/login', AuthController.login);
+authRouter.post('/login', createLoginRateLimit(), AuthController.login);
 authRouter.post('/updateJornada', authMiddleware, requireAdmin, AuthController.updateJornada); // Protegida con el middleware
 authRouter.post('/logout', authMiddleware, AuthController.logout); // Protegida con el middleware
 authRouter.post('/logoutAll', authMiddleware, requireAdmin, AuthController.logoutAll); // Protegida con el middleware

@@ -2,7 +2,7 @@ import { getActiveLocale } from '../i18n/locale.js';
 import { translateCurrent } from '../i18n/translations.js';
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckCircle2, Clock3, LayoutDashboard, ListChecks, LockKeyhole, PlaneTakeoff, RefreshCw, Settings2, ShieldCheck, UserCircle2, UsersRound, XCircle } from 'lucide-react';
 import { useAuthContext } from '../Auth/AuthContext';
 import PageShell from '../common/PageShell';
@@ -89,6 +89,8 @@ function RecursosHumanosContent() {
 
     const [filtros, setFiltros] = useState({ estado: '', month: '', empleado: '' });
     const [form, setForm] = useState({ fecha_inicio: '', fecha_fin: '', motivo: '' });
+    const personalRequestLock = useRef(false);
+    const [personalSubmitting, setPersonalSubmitting] = useState(false);
     const [blockedWeekForm, setBlockedWeekForm] = useState(defaultBlockedWeek);
     const [nonWorkingDayForm, setNonWorkingDayForm] = useState(defaultNonWorkingDay);
     const [showGuide, setShowGuide] = useState(false);
@@ -262,6 +264,7 @@ function RecursosHumanosContent() {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (personalRequestLock.current || !token || balance.configuracion?.permitir_solicitudes === false) return;
         setError('');
 
         const endpointError = validateVacationEndpoints(form.fecha_inicio, form.fecha_fin);
@@ -270,6 +273,8 @@ function RecursosHumanosContent() {
             return;
         }
 
+        personalRequestLock.current = true;
+        setPersonalSubmitting(true);
         try {
             const res = await fetch(`${API_BASE}/api/vacaciones`, {
                 method: 'POST',
@@ -284,9 +289,12 @@ function RecursosHumanosContent() {
             if (!res.ok) throw new Error(data.error || 'No se pudo guardar la solicitud.');
 
             setForm({ fecha_inicio: '', fecha_fin: '', motivo: '' });
-            fetchData();
+            handleVacationDataChanged({ solicitud: data?.solicitud || data });
         } catch (err) {
             setError(err.message);
+        } finally {
+            personalRequestLock.current = false;
+            setPersonalSubmitting(false);
         }
     };
 
@@ -554,7 +562,7 @@ function RecursosHumanosContent() {
     }
 
     return (
-        <PageShell maxWidth="max-w-7xl">
+        <PageShell maxWidth="max-w-7xl" className="cjm-phase5b-rrhh">
             <section className="relative rounded-3xl border border-slate-200 bg-white p-6 shadow-sm shadow-slate-200/50 sm:p-7">
                 <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
                     <div className="absolute -right-16 -top-24 h-64 w-64 rounded-full bg-slate-100/80 blur-2xl" />
@@ -611,6 +619,7 @@ function RecursosHumanosContent() {
                     <button
                         type="button"
                         onClick={() => setActiveTab('usuario')}
+                        aria-pressed={activeTab === 'usuario'}
                         className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition ${activeTab === 'usuario' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                     >
                         <UserCircle2 size={16} /> <TranslatedText>Mi espacio</TranslatedText>
@@ -619,6 +628,7 @@ function RecursosHumanosContent() {
                         <button
                             type="button"
                             onClick={() => setActiveTab('rrhh')}
+                            aria-pressed={activeTab === 'rrhh'}
                             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition ${activeTab === 'rrhh' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                         >
                             <UsersRound size={16} /> <TranslatedText>Panel RRHH</TranslatedText>
@@ -678,6 +688,7 @@ function RecursosHumanosContent() {
                         year={selectedYear}
                         requestMutation={calendarMutation}
                         onSelectRange={({ fecha_inicio, fecha_fin }) => {
+                            if (personalRequestLock.current) return;
                             setForm((current) => ({ ...current, fecha_inicio, fecha_fin }));
                             requestAnimationFrame(() => document.getElementById('vacaciones-request-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
                         }}
@@ -695,7 +706,7 @@ function RecursosHumanosContent() {
                                     value={form.fecha_inicio}
                                     min={`${selectedYear}-01-01`}
                                     max={`${selectedYear}-12-31`}
-                                    disabled={balance.configuracion?.permitir_solicitudes === false}
+                                    disabled={personalSubmitting || balance.configuracion?.permitir_solicitudes === false}
                                     onChange={(e) => {
                                         const value = e.target.value;
                                         if (value && isWeekendDate(value)) {
@@ -716,7 +727,7 @@ function RecursosHumanosContent() {
                                     value={form.fecha_fin}
                                     min={`${selectedYear}-01-01`}
                                     max={`${selectedYear}-12-31`}
-                                    disabled={balance.configuracion?.permitir_solicitudes === false}
+                                    disabled={personalSubmitting || balance.configuracion?.permitir_solicitudes === false}
                                     onChange={(e) => {
                                         const value = e.target.value;
                                         if (value && isWeekendDate(value)) {
@@ -734,7 +745,7 @@ function RecursosHumanosContent() {
                                 <textarea
                                     rows={3}
                                     value={form.motivo}
-                                    disabled={balance.configuracion?.permitir_solicitudes === false}
+                                    disabled={personalSubmitting || balance.configuracion?.permitir_solicitudes === false}
                                     onChange={(e) => setForm((p) => ({ ...p, motivo: e.target.value }))}
                                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-400"
                                 />
@@ -746,8 +757,8 @@ function RecursosHumanosContent() {
                                         : `RRHH todavía no ha abierto las solicitudes de ${selectedYear}. Puedes consultar la planificación, pero no enviar fechas hasta que se habilite el año.`}
                                 </p>
                             )}
-                            <button type="submit" disabled={balance.configuracion?.permitir_solicitudes === false} className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300">
-                                <TranslatedText>Enviar solicitud</TranslatedText>
+                            <button type="submit" disabled={personalSubmitting || balance.configuracion?.permitir_solicitudes === false} className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300">
+                                <TranslatedText>{personalSubmitting ? 'Guardando…' : 'Enviar solicitud'}</TranslatedText>
                             </button>
                         </form>
 
@@ -1313,7 +1324,7 @@ function RecursosHumanosContent() {
                 </div>
             )}
 
-            {error && <p className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
+            {error && <p className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert">{error}</p>}
         </PageShell>
     );
 }
@@ -1323,6 +1334,7 @@ function ManagerSectionButton({ icon, label, active, onClick }) {
         <button
             type="button"
             onClick={onClick}
+            aria-pressed={active}
             className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${active ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
         >
             {icon}

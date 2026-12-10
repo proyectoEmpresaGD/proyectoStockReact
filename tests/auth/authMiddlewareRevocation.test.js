@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAuthMiddleware } from '../../server/middlewares/authMiddlewareCore.js';
 
-const invoke = async ({ findUser, verifyToken = () => ({ id: 4 }) }) => {
+import { sessionRecord } from '../../server/services/sessionCredentials.js';
+const sid = 'a'.repeat(32);
+const record = sessionRecord(sid, 'test-refresh');
+const invoke = async ({ findUser, verifyToken = () => ({ id: 4, sid }) }) => {
     const req = { headers: { authorization: 'Bearer valid' } };
     let status = 200;
     let payload;
@@ -17,14 +20,15 @@ const invoke = async ({ findUser, verifyToken = () => ({ id: 4 }) }) => {
 };
 
 test('permite sesiones marcadas como activas', async () => {
-    const result = await invoke({ findUser: async () => ({ id: 4, active_session: true }) });
+    const result = await invoke({ findUser: async () => ({ id: 4, active_session: true, refresh_token: record }) });
     assert.equal(result.nextCount, 1);
     assert.equal(result.user.id, 4);
 });
 
-test('mantiene compatibilidad con registros históricos sin bandera active_session', async () => {
+test('exige volver a entrar para sesiones históricas sin bandera activa', async () => {
     const result = await invoke({ findUser: async () => ({ id: 4, active_session: null }) });
-    assert.equal(result.nextCount, 1);
+    assert.equal(result.status, 401);
+    assert.equal(result.nextCount, 0);
 });
 
 test('revocación explícita de sesión rechaza el JWT anterior', async () => {
@@ -46,4 +50,13 @@ test('un token inválido devuelve 401 sin consultar la base de datos', async () 
     });
     assert.equal(result.status, 401);
     assert.equal(queried, false);
+});
+
+test('un nuevo login invalida el acceso antiguo', async () => {
+    const result = await invoke({ findUser: async () => ({ id: 4, active_session: true, refresh_token: sessionRecord('b'.repeat(32), 'new') }) });
+    assert.equal(result.status, 401);
+});
+test('rechaza JWT anteriores sin sid', async () => {
+    const result = await invoke({ verifyToken: () => ({ id: 4 }), findUser: async () => ({ id: 4, active_session: true, refresh_token: record }) });
+    assert.equal(result.status, 401);
 });

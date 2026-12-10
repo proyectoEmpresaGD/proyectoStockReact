@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+const page=read('src/pages/paginaStock.jsx'),cards=read('src/components/productos/ProductTable.jsx'),css=read('src/styles/phase4-design.css');
+test('la carga general inválida o fallida bloquea resultados y ofrece reintento',()=>{assert.match(page,/!Array\.isArray\(stockData\).*throw/);assert.match(page,/setStockError\(true\)/);assert.match(page,/stockError \? \(\s*<QueryError.*setStockRetry/);assert.match(page,/\[token, stockRetry\]/);});
+test('búsqueda, carga y vacío se distinguen sin mostrar datos anteriores',()=>{assert.match(page,/const anyLoading = loadingStock \|\| loadingSearch/);assert.match(page,/setResultsRaw\(\[\]\);\s*setError\(translateCurrent/);assert.match(page,/hasSearched && !combinedResults.length/);assert.match(page,/const combinedResults = useMemo\(\(\) => computeCombined\(resultsRaw\)/);});
+test('un error HTTP de lotes no se convierte en una lista vacía',()=>{assert.match(page,/if \(!response.ok\) throw new Error\("Could not load batches"\)/);assert.match(page,/if \(!arr\) throw new Error\("Invalid batches response"\)/);assert.match(cards,/status: "error"/);assert.doesNotMatch(cards,/\{entry.error/);});
+test('secciones de estado y disponibilidad preceden a lotes, sin cambiar cantidades',()=>{assert.ok(cards.indexOf('className="cjm-stock-card-status"')<cards.indexOf('className="cjm-stock-card-lots"'));assert.match(cards,/EXTRA_BUSINESS_DAYS = 5/);assert.match(cards,/Number\(codtipo\) === 103/);assert.match(cards,/cjm-stock-lot-scroll.*tabIndex=\{0\}/);});
+test('tarjetas mantienen claves estables y se conserva la consulta single flight',()=>{assert.match(cards,/renderProductCard\(p, String\(p\?\.codprodu \?\? index\)\)/);assert.match(cards,/if \(inflight\) return inflight/);assert.doesNotMatch(cards,/Math.random/);});
+test('estados usan colores semánticos del sistema visual',()=>{assert.match(css,/\.cjm-stock-reserved \{ color: var\(--cjm-warning-text\); background: var\(--cjm-warning-bg\)/);assert.match(css,/\.cjm-stock-lot-error \{ color: var\(--cjm-danger-text\)/);});

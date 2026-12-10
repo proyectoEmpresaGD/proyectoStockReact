@@ -2,7 +2,7 @@ import { localeDateTimeFormatter } from '../../i18n/locale.js';
 import { translateCurrent } from '../../i18n/translations.js';
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
     BriefcaseBusiness,
@@ -156,6 +156,7 @@ function ModeSelector({ value, onChange, disabled }) {
                         key={mode}
                         type="button"
                         disabled={disabled}
+                        aria-pressed={active}
                         onClick={() => onChange(mode)}
                         className={`rounded-2xl border p-3 text-left transition ${active ? 'border-sky-400 bg-sky-50 ring-2 ring-sky-100' : 'border-slate-200 bg-white hover:border-slate-300'} disabled:cursor-not-allowed disabled:opacity-60`}
                     >
@@ -259,6 +260,9 @@ export default function JornadaModule() {
     const [loading, setLoading] = useState(true);
     const [teamLoading, setTeamLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const registerLock = useRef(false);
+    const incidentLock = useRef(false);
+    const [incidentSubmitting, setIncidentSubmitting] = useState(false);
     const [now, setNow] = useState(new Date());
     const [showIncident, setShowIncident] = useState(false);
     const [incidentReason, setIncidentReason] = useState('');
@@ -340,7 +344,8 @@ export default function JornadaModule() {
     }, [refresh]);
 
     const register = async (tipo) => {
-        if (submitting) return;
+        if (registerLock.current) return;
+        registerLock.current = true;
         setSubmitting(true);
         try {
             const activeMode = summary.status === 'fuera' ? mode : summary.mode || mode;
@@ -359,12 +364,16 @@ export default function JornadaModule() {
             }
             toast.error(error.message || 'No se pudo registrar la jornada.');
         } finally {
+            registerLock.current = false;
             setSubmitting(false);
         }
     };
 
     const submitIncident = async (event) => {
         event.preventDefault();
+        if (incidentLock.current) return;
+        incidentLock.current = true;
+        setIncidentSubmitting(true);
         try {
             await createJornadaIncident(token, {
                 tipo: incidentType,
@@ -378,6 +387,9 @@ export default function JornadaModule() {
             setIncidents(data.incidents || []);
         } catch (error) {
             toast.error(error.message || 'No se pudo registrar la incidencia.');
+        } finally {
+            incidentLock.current = false;
+            setIncidentSubmitting(false);
         }
     };
 
@@ -469,7 +481,7 @@ export default function JornadaModule() {
                         </>
                     )}
                     <button type="button" onClick={() => exportCsv('self')} className="cjm-ghost-button min-h-12 justify-center sm:ml-auto"><Download size={17} /> <TranslatedText>CSV del mes</TranslatedText></button>
-                    {participation?.requiresRegistration !== false && <button type="button" onClick={() => setShowIncident((value) => !value)} className="cjm-ghost-button min-h-12 justify-center"><AlertTriangle size={17} /> <TranslatedText>Comunicar incidencia</TranslatedText></button>}
+                    {participation?.requiresRegistration !== false && <button type="button" disabled={incidentSubmitting} onClick={() => setShowIncident((value) => !value)} className="cjm-ghost-button min-h-12 justify-center"><AlertTriangle size={17} /> <TranslatedText>Comunicar incidencia</TranslatedText></button>}
                 </div>
             </section>
 
@@ -481,16 +493,16 @@ export default function JornadaModule() {
                             <h2 className="font-semibold text-amber-950"><TranslatedText>Comunicar una incidencia</TranslatedText></h2>
                             <p className="mt-1 text-sm text-amber-800"><TranslatedText>La incidencia no modifica ni borra el registro original. RRHH podrá revisarla posteriormente.</TranslatedText></p>
                             <div className="mt-4 grid gap-3 md:grid-cols-[220px_1fr]">
-                                <select value={incidentType} onChange={(e) => setIncidentType(e.target.value)} className="cjm-input">
+                                <select disabled={incidentSubmitting} value={incidentType} onChange={(e) => setIncidentType(e.target.value)} className="cjm-input">
                                     <option value="olvido_fichaje"><TranslatedText>Olvido de fichaje</TranslatedText></option>
                                     <option value="error_hora"><TranslatedText>Hora incorrecta</TranslatedText></option>
                                     <option value="problema_tecnico"><TranslatedText>Problema técnico</TranslatedText></option>
                                     <option value="otro"><TranslatedText>Otro</TranslatedText></option>
                                 </select>
-                                <LocalizedElement><textarea required minLength={5} maxLength={1000} value={incidentReason} onChange={(e) => setIncidentReason(e.target.value)} className="cjm-input min-h-24" placeholder="Explica brevemente qué ha ocurrido…" /></LocalizedElement>
+                                <LocalizedElement><textarea disabled={incidentSubmitting} required minLength={5} maxLength={1000} value={incidentReason} onChange={(e) => setIncidentReason(e.target.value)} className="cjm-input min-h-24" placeholder="Explica brevemente qué ha ocurrido…" /></LocalizedElement>
                             </div>
                             <div className="mt-3 flex justify-end">
-                                <button type="submit" className="cjm-primary-button"><Send size={16} /> <TranslatedText>Enviar incidencia</TranslatedText></button>
+                                <button type="submit" disabled={incidentSubmitting} className="cjm-primary-button"><Send size={16} /> <TranslatedText>{incidentSubmitting ? 'Guardando…' : 'Enviar incidencia'}</TranslatedText></button>
                             </div>
                         </div>
                     </div>

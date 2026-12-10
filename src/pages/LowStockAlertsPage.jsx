@@ -294,7 +294,7 @@ function LowStockAlertsPage() {
     const horizonLabel = horizon === HORIZONS.quarter ? '3 meses' : '1 mes';
 
     return (
-        <PageShell maxWidth="max-w-[1700px]" className="stock-control-modern">
+        <PageShell maxWidth="max-w-[1700px]" className="stock-control-modern cjm-phase5d-lowstock">
             <LocalizedElement><PageHeader
                 eyebrow="Compras · Planificación"
                 title="Control y planificación de stock"
@@ -394,6 +394,7 @@ function LowStockAlertsPage() {
                                     <button
                                         type="button"
                                         onClick={() => setHorizon(HORIZONS.month)}
+                                        aria-pressed={horizon === HORIZONS.month}
                                         className={`min-h-10 rounded-lg px-4 text-sm font-semibold transition ${horizon === HORIZONS.month ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}`}
                                     >
                                         <TranslatedText>1 mes</TranslatedText>
@@ -401,6 +402,7 @@ function LowStockAlertsPage() {
                                     <button
                                         type="button"
                                         onClick={() => setHorizon(HORIZONS.quarter)}
+                                        aria-pressed={horizon === HORIZONS.quarter}
                                         className={`min-h-10 rounded-lg px-4 text-sm font-semibold transition ${horizon === HORIZONS.quarter ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}`}
                                     >
                                         <TranslatedText>3 meses</TranslatedText>

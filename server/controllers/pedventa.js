@@ -1,5 +1,5 @@
 import { PedVentaModel } from '../models/Postgres/pedventa.js';
-import { ensureClientAccess } from '../utils/clientPortfolioAccess.js';
+import { ensureClientAccess, normalizeUserClientAccess } from '../utils/clientPortfolioAccess.js';
 import { canViewClientHInvoices } from '../utils/clientInvoiceSeriesAccess.js';
 
 export class PedVentaController {
@@ -8,14 +8,27 @@ export class PedVentaController {
 
     async getAll(req, res) {
         try {
-            const pedidos = await PedVentaModel.getAll();
+            const pedidos = await PedVentaModel.getAll({ ...normalizeUserClientAccess(req.user), canViewHInvoices: canViewClientHInvoices(req.user) });
+            res.setHeader('Cache-Control', 'no-store');
             if (pedidos) {
                 res.json(pedidos);
             } else {
                 res.status(404).json({ message: 'No orders found' });
             }
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error('[pedventa]', error?.code || error?.name || 'ERROR');
+            res.status(500).json({ error: 'No se pudo completar la operación de pedidos.' });
+        }
+    }
+
+    async getCount(req, res) {
+        try {
+            const total = await PedVentaModel.getCount({ ...normalizeUserClientAccess(req.user), canViewHInvoices: canViewClientHInvoices(req.user) });
+            res.setHeader('Cache-Control', 'no-store');
+            return res.json({ total });
+        } catch (error) {
+            console.error('[pedventa/count]', error?.code || error?.name || 'ERROR');
+            return res.status(500).json({ message: 'No se pudo consultar el total de pedidos.' });
         }
     }
 
@@ -33,18 +46,21 @@ export class PedVentaController {
             res.setHeader('Cache-Control', 'no-store');
             res.json(ventas);
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error('[pedventa]', error?.code || error?.name || 'ERROR');
+            res.status(500).json({ error: 'No se pudo completar la operación de pedidos.' });
         }
     }
 
 
     async create(req, res) {
         try {
-            if (!req.body?.codclien || !await ensureClientAccess(req, res, req.body.codclien)) return;
+            if (!req.body?.codclien) return res.status(400).json({ message: 'Indica el cliente del pedido.' });
+            if (!await ensureClientAccess(req, res, req.body.codclien)) return;
             const newVenta = await PedVentaModel.create({ input: req.body });
             res.status(201).json(newVenta);
         } catch (error) {
-            res.status(400).json({ error: error.message });
+            console.error('[pedventa]', error?.code || error?.name || 'ERROR');
+            res.status(400).json({ error: 'No se pudo guardar el pedido. Comprueba los campos.' });
         }
     }
 
@@ -65,7 +81,8 @@ export class PedVentaController {
                 res.status(404).json({ message: 'Sale not found' });
             }
         } catch (error) {
-            res.status(400).json({ error: error.message });
+            console.error('[pedventa]', error?.code || error?.name || 'ERROR');
+            res.status(400).json({ error: 'No se pudo guardar el pedido. Comprueba los campos.' });
         }
     }
 
@@ -82,7 +99,8 @@ export class PedVentaController {
                 res.status(404).json({ message: 'Sale not found' });
             }
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error('[pedventa]', error?.code || error?.name || 'ERROR');
+            res.status(500).json({ error: 'No se pudo completar la operación de pedidos.' });
         }
     }
 

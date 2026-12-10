@@ -9,11 +9,12 @@ export class ProductController {
       const pageParsed = parseInt(page, 10) || 1;
       const offset = (pageParsed - 1) * limitParsed;
 
-      // Obtener productos válidos
-      const products = await ProductModel.getAll({ CodFamil, CodSubFamil, limit: limitParsed, offset });
-
-      // Calcular el total sin el filtrado
-      const total = await ProductModel.getProductCount({ CodFamil, CodSubFamil });
+      // Consultas independientes: mantienen filtros y estructura de respuesta.
+      // Ejecutarlas juntas reduce la espera sin cachear stock ni resultados.
+      const [products, total] = await Promise.all([
+        ProductModel.getAll({ CodFamil, CodSubFamil, limit: limitParsed, offset }),
+        ProductModel.getProductCount({ CodFamil, CodSubFamil }),
+      ]);
 
       res.json({
         products,

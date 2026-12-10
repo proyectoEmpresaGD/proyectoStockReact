@@ -1,8 +1,9 @@
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, History, Search, X } from 'lucide-react';
 import { useAuthContext } from '../../Auth/AuthContext.jsx';
+import { QueryError, QueryLoading } from '../../common/QueryState.jsx';
 import EmptyState from '../../common/EmptyState.jsx';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -60,9 +61,9 @@ export default function EquivalenciasTable() {
     const [cjmSuggestions, setCjmSuggestions] = useState([]);
     const [currentPage, setCurrentPage] = useState(1);
     const [searchState, setSearchState] = useState(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const suggestionsAbortRef = useRef(null);
+    const [reload, setReload] = useState(0);
 
     const request = useCallback(async (path, signal) => {
         const response = await fetch(`${API_BASE}${path}`, {
@@ -71,87 +72,74 @@ export default function EquivalenciasTable() {
         });
         if (!response.ok) throw new Error(`No se pudieron cargar las equivalencias (${response.status}).`);
         const data = await response.json();
-        return Array.isArray(data) ? data : [];
+        if (!Array.isArray(data)) throw new Error('No se pudieron cargar las equivalencias.');
+        return data;
     }, [token]);
 
-    const loadPage = useCallback(async (page, signal) => {
+    useEffect(() => {
+        if (!token) return undefined;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const path = searchState
+            ? `/api/equivalencias/${searchState.type === 'supplier' ? 'search' : 'searchCJMW'}?query=${encodeURIComponent(searchState.query)}`
+            : `/api/equivalencias?limit=${ITEMS_PER_PAGE}&offset=${(currentPage - 1) * ITEMS_PER_PAGE}`;
         setLoading(true);
         setError('');
-        try {
-            const data = await request(`/api/equivalencias?limit=${ITEMS_PER_PAGE}&offset=${(page - 1) * ITEMS_PER_PAGE}`, signal);
-            setRows(data);
-        } catch (requestError) {
-            if (requestError.name !== 'AbortError') {
-                console.error(requestError);
-                setError(requestError.message || 'No se pudieron cargar las equivalencias.');
+        request(path, signal).then(data => {
+            if (!signal.aborted) setRows(data);
+        }).catch(() => {
+            if (!signal.aborted) {
                 setRows([]);
+                setError('No se pudieron cargar las equivalencias.');
             }
-        } finally {
-            if (!signal?.aborted) setLoading(false);
-        }
-    }, [request]);
-
-    useEffect(() => {
-        if (searchState) return undefined;
-        const controller = new AbortController();
-        loadPage(currentPage, controller.signal);
+        }).finally(() => { if (!signal.aborted) setLoading(false); });
         return () => controller.abort();
-    }, [currentPage, loadPage, searchState]);
+    }, [token, currentPage, request, searchState, reload]);
 
-    const fetchSuggestions = useCallback((type, term) => {
-        suggestionsAbortRef.current?.abort();
-        if (term.trim().length < 3) {
-            type === 'supplier' ? setSupplierSuggestions([]) : setCjmSuggestions([]);
-            return;
-        }
+    const fetchSuggestions = useCallback((type, term, setter) => {
+        setter([]);
+        if (!token || term.trim().length < 3) return undefined;
         const controller = new AbortController();
-        suggestionsAbortRef.current = controller;
         const endpoint = type === 'supplier' ? 'search' : 'searchCJMW';
-        window.setTimeout(async () => {
+        const timer = window.setTimeout(async () => {
             try {
                 const data = await request(`/api/equivalencias/${endpoint}?query=${encodeURIComponent(term.trim())}`, controller.signal);
-                if (type === 'supplier') setSupplierSuggestions(data.slice(0, 12));
-                else setCjmSuggestions(data.slice(0, 12));
-            } catch (requestError) {
-                if (requestError.name !== 'AbortError') console.error(requestError);
+                if (!controller.signal.aborted) setter(data.slice(0, 12));
+            } catch {
+                if (!controller.signal.aborted) setter([]);
             }
         }, 180);
-    }, [request]);
+        return () => { window.clearTimeout(timer); controller.abort(); };
+    }, [request, token]);
 
-    useEffect(() => { fetchSuggestions('supplier', supplierTerm); }, [supplierTerm, fetchSuggestions]);
-    useEffect(() => { fetchSuggestions('cjm', cjmTerm); }, [cjmTerm, fetchSuggestions]);
-    useEffect(() => () => suggestionsAbortRef.current?.abort(), []);
+    useEffect(() => fetchSuggestions('supplier', searchState?.type === 'supplier' && searchState.query === supplierTerm.trim() ? '' : supplierTerm, setSupplierSuggestions), [supplierTerm, searchState, fetchSuggestions]);
+    useEffect(() => fetchSuggestions('cjm', searchState?.type === 'cjm' && searchState.query === cjmTerm.trim() ? '' : cjmTerm, setCjmSuggestions), [cjmTerm, searchState, fetchSuggestions]);
 
-    const performSearch = async (type, rawQuery) => {
+    const performSearch = (type, rawQuery) => {
         const query = String(rawQuery || '').trim();
         if (!query) return;
         setLoading(true);
         setError('');
         setSupplierSuggestions([]);
         setCjmSuggestions([]);
-        try {
-            const endpoint = type === 'supplier' ? 'search' : 'searchCJMW';
-            const data = await request(`/api/equivalencias/${endpoint}?query=${encodeURIComponent(query)}`);
-            setRows(data);
-            setSearchState({ type, query });
-            setCurrentPage(1);
-        } catch (requestError) {
-            console.error(requestError);
-            setError(requestError.message || 'No se pudo realizar la búsqueda.');
-        } finally {
-            setLoading(false);
-        }
+        if (type === 'supplier') { setSupplierTerm(query); setCjmTerm(''); }
+        else { setCjmTerm(query); setSupplierTerm(''); }
+        setSearchState({ type, query });
+        setCurrentPage(1);
     };
 
     const clearSearch = () => {
+        setLoading(true);
+        setError('');
         setSearchState(null);
         setSupplierTerm('');
         setCjmTerm('');
         setCurrentPage(1);
+        setReload(value => value + 1);
     };
 
     return (
-        <section className="space-y-5">
+        <section className="cjm-equivalences space-y-5">
             <div className="cjm-toolbar">
                 <div className="grid gap-3 md:grid-cols-2">
                     <LocalizedElement><SearchField
@@ -190,19 +178,19 @@ export default function EquivalenciasTable() {
                 </div>
             )}
 
-            {error && <div className="cjm-alert cjm-alert-error" role="alert">{error}</div>}
-
-            {loading ? (
-                <div className="cjm-empty-state py-14" role="status"><span className="mx-auto block h-8 w-8 animate-spin rounded-full border-2 border-[var(--cjm-border)] border-t-[var(--cjm-primary)]" /><p className="cjm-muted mt-3 text-sm"><TranslatedText>Cargando equivalencias…</TranslatedText></p></div>
+            {error ? (
+                <QueryError message={error} onRetry={() => setReload(value => value + 1)} />
+            ) : loading ? (
+                <QueryLoading message="Cargando equivalencias…" />
             ) : rows.length === 0 ? (
                 <LocalizedElement><EmptyState icon={Search} title="No se encontraron equivalencias" description="Prueba con otra referencia o limpia los filtros para volver al listado general." /></LocalizedElement>
             ) : (
                 <>
                     <div className="hidden md:block">
                         <div className="cjm-table-shell">
-                            <div className="cjm-table-scroller">
+                            <LocalizedElement><div className="cjm-table-scroller cjm-keyboard-scroll" tabIndex={0} role="region" aria-label="Listado de equivalencias">
                                 <table className="cjm-table">
-                                    <thead><tr><th><TranslatedText>Nombre CJM</TranslatedText></th><th><TranslatedText>Nombre proveedor</TranslatedText></th><th><TranslatedText>Código equivalencia</TranslatedText></th><th><TranslatedText>Proveedor</TranslatedText></th></tr></thead>
+                                    <thead><tr><th scope="col"><TranslatedText>Nombre CJM</TranslatedText></th><th scope="col"><TranslatedText>Nombre proveedor</TranslatedText></th><th scope="col"><TranslatedText>Código equivalencia</TranslatedText></th><th scope="col"><TranslatedText>Proveedor</TranslatedText></th></tr></thead>
                                     <tbody>
                                         {rows.map((row, index) => (
                                             <tr key={`${row.codequiv || row.codprodu || 'equiv'}-${index}`}>
@@ -214,7 +202,7 @@ export default function EquivalenciasTable() {
                                         ))}
                                     </tbody>
                                 </table>
-                            </div>
+                            </div></LocalizedElement>
                         </div>
                     </div>
                     <div className="grid gap-3 md:hidden">
@@ -237,12 +225,12 @@ export default function EquivalenciasTable() {
             )}
 
             {!searchState && (
-                <LocalizedElement><nav className="flex items-center justify-between gap-3" aria-label="Paginación de equivalencias">
+                <LocalizedElement><nav className="flex flex-wrap items-center justify-between gap-3" aria-label="Paginación de equivalencias">
                     <button type="button" onClick={() => setCurrentPage((page) => Math.max(1, page - 1))} disabled={currentPage === 1 || loading} className="cjm-ghost-button">
                         <ChevronLeft className="h-4 w-4" aria-hidden="true" /><TranslatedText>Anterior</TranslatedText>
                     </button>
                     <span className="cjm-muted text-sm"><TranslatedText>Página</TranslatedText> <strong className="app-text">{currentPage}</strong></span>
-                    <button type="button" onClick={() => setCurrentPage((page) => page + 1)} disabled={rows.length < ITEMS_PER_PAGE || loading} className="cjm-ghost-button">
+                    <button type="button" onClick={() => setCurrentPage((page) => page + 1)} disabled={rows.length < ITEMS_PER_PAGE || loading || Boolean(error)} className="cjm-ghost-button">
                         <TranslatedText>Siguiente</TranslatedText><ChevronRight className="h-4 w-4" aria-hidden="true" />
                     </button>
                 </nav></LocalizedElement>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FiArrowLeft, FiCheckCircle, FiDownload, FiFileText, FiInfo, FiLock, FiShield, FiSliders, FiX } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
@@ -15,7 +15,7 @@ const yearStart = (date) => `${date.slice(0, 4)}-01-01`;
 const modeNames = { bruto: 'Importe bruto del ERP', total: 'Total factura (con IVA)' };
 
 export default function CentroInformesPage({ embedded = false }) {
-  const { user } = useAuthContext();
+  const { user, token } = useAuthContext();
   const role = String(user?.role || '').trim().toLowerCase();
   const authorized = role === 'admin';
   const [selected, setSelected] = useState('resumen_contable');
@@ -39,6 +39,11 @@ export default function CentroInformesPage({ embedded = false }) {
   const [options, setOptions] = useState({ series: [], vendedores: [] });
   const [filtersWarning, setFiltersWarning] = useState('');
   const [status, setStatus] = useState({ downloading: false, error: '', success: '' });
+  const downloadRef = useRef(null);
+  useEffect(() => {
+    setStatus({ downloading: false, error: '', success: '' });
+    return () => { downloadRef.current?.abort(); downloadRef.current = null; };
+  }, [authorized, token]);
   const report = useMemo(() => ANALYTICS_REPORTS.find((item) => item.id === selected), [selected]);
   const activeSection = reportGroups.flatMap(g => g.reports).find(section => section.modes.some(([id]) => id === selected));
   const changeReport = id => { setSelected(id); setDocumentType('all'); setSummaryOnly(false); setCompareYear(''); setStatus({ downloading: false, error: '', success: '' }); };
@@ -103,7 +108,9 @@ export default function CentroInformesPage({ embedded = false }) {
     && fromTime <= toTime && (toTime - fromTime) / 86400000 <= 730;
 
   const download = async (format = 'xlsx') => {
-    if (status.downloading || !validDates || (requiresSingleYear && !compareEnabled) || (clientSearch.trim() && !clientSelection)) return;
+    if (!authorized || downloadRef.current || status.downloading || !validDates || (requiresSingleYear && !compareEnabled) || (clientSearch.trim() && !clientSelection)) return;
+    const controller = new AbortController();
+    downloadRef.current = controller;
     setStatus({ downloading: true, error: '', success: '' });
     try {
       const params = { type: selected, from, to, amountMode, businessUnit };
@@ -113,7 +120,8 @@ export default function CentroInformesPage({ embedded = false }) {
       if (vendedor.length) params.vendedor = vendedor;
       if (cliente) params.cliente = [cliente];
       if (summaryOnly && selected === 'integral') params.summaryOnly = '1';
-      const { blob, filename } = await analyticsClient.downloadReport(params, format);
+      const { blob, filename } = await analyticsClient.downloadReport(params, format, { signal: controller.signal });
+      if (downloadRef.current !== controller || controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -122,9 +130,12 @@ export default function CentroInformesPage({ embedded = false }) {
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      setStatus({ downloading: false, error: '', success: `Informe «${report.title}» generado en ${format.toUpperCase()}.` });
+      setStatus({ downloading: false, error: '', success: `Informe «${report.title}» (${params.from} a ${params.to}) generado en ${format.toUpperCase()}.` });
     } catch (error) {
+      if (downloadRef.current !== controller) return;
       setStatus({ downloading: false, error: error?.message || 'No se ha podido descargar el informe.', success: '' });
+    } finally {
+      if (downloadRef.current === controller) downloadRef.current = null;
     }
   };
 
@@ -132,7 +143,7 @@ export default function CentroInformesPage({ embedded = false }) {
   const labelClass = 'mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500';
 
   return (
-    <div className={embedded ? "w-full space-y-6 text-slate-900" : "mx-auto w-full max-w-7xl space-y-6 px-4 py-6 text-slate-900 sm:px-6 lg:px-8"}>
+    <div className={embedded ? "cjm-reports w-full space-y-6 text-slate-900" : "cjm-reports mx-auto w-full max-w-7xl space-y-6 px-4 py-6 text-slate-900 sm:px-6 lg:px-8"}>
       {!embedded && <header className="rounded-3xl border border-slate-200 bg-white px-5 py-6 shadow-sm sm:px-8 sm:py-8">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <Link to="/analitica-facturacion" className="inline-flex items-center gap-2 text-xs font-medium text-slate-500 hover:text-slate-800"><FiArrowLeft aria-hidden="true" /> Volver a Facturación</Link>
@@ -283,7 +294,7 @@ export default function CentroInformesPage({ embedded = false }) {
             {!validDates && <p role="alert" className="mt-3 text-sm text-rose-600">Selecciona fechas válidas en orden y un período máximo de 731 días.</p>}
             <p className="mt-4 text-xs leading-5 text-slate-500">Los importes se toman del ERP sin convertir divisas ni reconstruir los tipos de IVA. Si necesitas el detalle y hay más de 15.000 facturas, acota el período. El resumen de facturación no necesita descargar el detalle de las facturas.</p>
             <button type="button" onClick={() => download('xlsx')} disabled={!validDates || (requiresSingleYear && !compareEnabled) || (clientSearch.trim() && !clientSelection) || status.downloading} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
-              <FiDownload aria-hidden="true" /> {status.downloading ? 'Preparando Excel…' : 'Generar y descargar Excel'}
+              <FiDownload aria-hidden="true" /> {status.downloading ? 'Preparando archivo…' : 'Generar y descargar Excel'}
             </button>
             <button type="button" onClick={() => download('pdf')} disabled={!validDates || (requiresSingleYear && !compareEnabled) || (clientSearch.trim() && !clientSelection) || status.downloading}
               className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">

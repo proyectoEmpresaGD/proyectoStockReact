@@ -28,3 +28,20 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Logs de comprobacion de release local
+reports/phase7/
+
+# Evidencias de validacion: no versionar logs, rutas o datos de staging
+reports/phase28/
+reports/phase29/
+
+# Stock+ — datos internos, copias y certificados privados
+/server/Clientes.json
+/server/Productos.json
+/*.zip
+/server/*.zip
+*.pem
+*.key
+*.pfx
+*.p12

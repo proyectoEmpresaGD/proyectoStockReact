@@ -6,7 +6,7 @@ import JornadaModule from '../components/jornada/JornadaModule';
 
 export default function JornadaPage() {
     return (
-        <PageShell maxWidth="max-w-7xl">
+        <PageShell maxWidth="max-w-7xl" className="cjm-phase5c-jornada">
             <LocalizedElement><PageHeader
                 eyebrow="Recursos humanos · Registro de jornada"
                 title="Mi jornada"

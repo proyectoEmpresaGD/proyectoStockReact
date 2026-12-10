@@ -80,7 +80,9 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
     const [meta, setMeta] = useState({ departamento: '', role: '' });
     const [selectedRange, setSelectedRange] = useState(null);
     const [selectedEvent, setSelectedEvent] = useState(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
+    const [retry, setRetry] = useState(0);
     const [error, setError] = useState('');
     const [yearConfig, setYearConfig] = useState({ antelacion_minima_dias: 21, permitir_solicitudes: true });
 
@@ -99,10 +101,16 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
         return { from: toIso(from), to: toIso(to) };
     }, [currentDate]);
 
-    const loadCalendar = useCallback(async () => {
+    const queryKey = useMemo(() => ({}), [apiBase, token, range.from, range.to, isManager, scope.departamento, scope.role, refreshKey, currentDate.getFullYear(), year, retry]);
+    const [loadedKey, setLoadedKey] = useState(null);
+    const calendarReady = !loading && !loadError && loadedKey === queryKey;
+
+    const loadCalendar = useCallback(async (signal) => {
         if (!token) return;
         setLoading(true);
+        setLoadError('');
         setError('');
+        setSelectedEvent(null);
 
         try {
             const availabilityParams = new URLSearchParams({ from: range.from, to: range.to });
@@ -111,20 +119,20 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
 
             const calls = [
                 fetch(`${apiBase}/api/vacaciones/availability?${availabilityParams.toString()}`, {
-                    headers: { Authorization: `Bearer ${token}` }
+                    signal, headers: { Authorization: `Bearer ${token}` }
                 }),
                 fetch(`${apiBase}/api/vacaciones?year=${currentDate.getFullYear()}`, {
-                    headers: { Authorization: `Bearer ${token}` }
+                    signal, headers: { Authorization: `Bearer ${token}` }
                 }),
                 fetch(`${apiBase}/api/vacaciones/year-config/${currentDate.getFullYear()}`, {
-                    headers: { Authorization: `Bearer ${token}` }
+                    signal, headers: { Authorization: `Bearer ${token}` }
                 })
             ];
 
             if (isManager) {
                 calls.push(
                     fetch(`${apiBase}/api/vacaciones/capacity-groups`, {
-                        headers: { Authorization: `Bearer ${token}` }
+                        signal, headers: { Authorization: `Bearer ${token}` }
                     })
                 );
             }
@@ -140,7 +148,10 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
             if (!responses[2].ok) throw new Error(configBody?.error || 'No se pudo cargar la política anual.');
             if (isManager && !responses[3].ok) throw new Error(groupsBody?.error || 'No se pudieron cargar los grupos.');
 
-            setAvailability(Array.isArray(availabilityBody?.days) ? availabilityBody.days : []);
+            if (signal.aborted) return;
+            if (!Array.isArray(availabilityBody?.days) || !Array.isArray(requestsBody) || !configBody || typeof configBody !== 'object' || Array.isArray(configBody)) throw new Error(translateCurrent('No se pudo cargar el calendario.'));
+            setLoadedKey(queryKey);
+            setAvailability(availabilityBody.days);
             setMeta({ departamento: availabilityBody?.departamento || '', role: availabilityBody?.role || '' });
             setRequests(Array.isArray(requestsBody) ? requestsBody : []);
             setYearConfig({ antelacion_minima_dias: 21, permitir_solicitudes: true, ...configBody });
@@ -152,14 +163,16 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
                 });
             }
         } catch (err) {
-            setError(err?.message || 'No se pudo cargar el calendario.');
+            if (!signal.aborted) setLoadError(err?.message || translateCurrent('No se pudo cargar el calendario.'));
         } finally {
-            setLoading(false);
+            if (!signal.aborted) setLoading(false);
         }
-    }, [apiBase, token, range.from, range.to, isManager, scope.departamento, scope.role, refreshKey]);
+    }, [apiBase, token, range.from, range.to, isManager, scope.departamento, scope.role, currentDate.getFullYear(), queryKey]);
 
     useEffect(() => {
-        loadCalendar();
+        const controller = new AbortController();
+        loadCalendar(controller.signal);
+        return () => controller.abort();
     }, [loadCalendar]);
 
     useEffect(() => {
@@ -234,12 +247,12 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
     }, [availabilityMap, isManager, minimumRequestDate, scope.departamento, scope.role]);
 
     const handleSelecting = useCallback(({ start }) => {
-        if (isManager) return false;
+        if (isManager || !calendarReady) return false;
         return !isWeekendDate(start);
-    }, [isManager]);
+    }, [isManager, calendarReady]);
 
     const handleSelectSlot = useCallback(({ start, end }) => {
-        if (isManager || !onSelectRange) return;
+        if (isManager || !onSelectRange || !calendarReady) return;
         if (!yearConfig.permitir_solicitudes) {
             setError(t('Las solicitudes de {year} están cerradas temporalmente por RRHH.', { year: currentDate.getFullYear() }));
             return;
@@ -280,7 +293,7 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
         setSelectedEvent(null);
         setError('');
         onSelectRange(nextRange);
-    }, [availabilityMap, isManager, onSelectRange, minimumRequestDate, yearConfig.permitir_solicitudes, yearConfig.antelacion_minima_dias, currentDate]);
+    }, [availabilityMap, isManager, onSelectRange, minimumRequestDate, yearConfig.permitir_solicitudes, yearConfig.antelacion_minima_dias, currentDate, calendarReady]);
 
     const scopedYear = Number.isInteger(Number(year)) ? Number(year) : null;
     const currentRealYear = new Date().getFullYear();
@@ -306,7 +319,7 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
     const monthLabel = format(currentDate, 'MMMM yyyy', { locale: language === 'en' ? enGB : es });
 
     return (
-        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm shadow-slate-200/50">
+        <section className="cjm-phase5m-calendar overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm shadow-slate-200/50">
             <div className="flex flex-col gap-4 border-b border-slate-100 px-5 py-5 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                     <div className="flex items-center gap-2 text-slate-900">
@@ -326,11 +339,11 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                    <LocalizedElement><button type="button" disabled={!canGoPrevious} onClick={() => navigateMonth(-1)} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35" aria-label="Mes anterior">
+                    <LocalizedElement><button type="button" disabled={!canGoPrevious} onClick={() => navigateMonth(-1)} className="grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35" aria-label="Mes anterior">
                         <ChevronLeft size={18} />
                     </button></LocalizedElement>
                     <div className="min-w-40 rounded-xl bg-slate-50 px-3 py-2.5 text-center text-sm font-semibold capitalize text-slate-800">{monthLabel}</div>
-                    <LocalizedElement><button type="button" disabled={!canGoNext} onClick={() => navigateMonth(1)} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35" aria-label="Mes siguiente">
+                    <LocalizedElement><button type="button" disabled={!canGoNext} onClick={() => navigateMonth(1)} className="grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35" aria-label="Mes siguiente">
                         <ChevronRight size={18} />
                     </button></LocalizedElement>
                     <button type="button" onClick={goToReferenceDate} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">{t(scopedYear != null && scopedYear !== currentRealYear ? 'Enero' : 'Hoy')}</button>
@@ -374,10 +387,11 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
             </div>
 
             <div className="px-3 py-4 sm:px-5">
-                {loading && <div className="mb-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-500"><TranslatedText>Actualizando calendario…</TranslatedText></div>}
-                {error && <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</div>}
-                {!isManager && !yearConfig.permitir_solicitudes && <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"><TranslatedText>RRHH ha cerrado temporalmente las solicitudes de</TranslatedText> {currentDate.getFullYear()}<TranslatedText>. Puedes consultar el calendario, pero no enviar nuevas solicitudes.</TranslatedText></div>}
-                <div className="overflow-x-auto rounded-2xl">
+                {loading && <div role="status" className="mb-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-500"><TranslatedText>Actualizando calendario…</TranslatedText></div>}
+                {loadError && <div role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{loadError} <button type="button" className="cjm-secondary-button" onClick={() => setRetry((value) => value + 1)}><TranslatedText>Reintentar</TranslatedText></button></div>}
+                {error && <div role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</div>}
+                {calendarReady && !isManager && !yearConfig.permitir_solicitudes && <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"><TranslatedText>RRHH ha cerrado temporalmente las solicitudes de</TranslatedText> {currentDate.getFullYear()}<TranslatedText>. Puedes consultar el calendario, pero no enviar nuevas solicitudes.</TranslatedText></div>}
+                {calendarReady && <div className="overflow-x-auto rounded-2xl">
                     <div className="vacaciones-calendar h-[620px]">
                         <Calendar
                             localizer={localizer}
@@ -389,7 +403,7 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
                             defaultView={Views.MONTH}
                             views={[Views.MONTH]}
                             events={events}
-                            selectable={!isManager && Boolean(yearConfig.permitir_solicitudes)}
+                            selectable={calendarReady && !isManager && Boolean(yearConfig.permitir_solicitudes)}
                             onSelecting={handleSelecting}
                             onSelectSlot={handleSelectSlot}
                             onSelectEvent={(event) => event.kind !== 'selection' && setSelectedEvent(event.resource || null)}
@@ -401,10 +415,10 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
                             popup
                         />
                     </div>
-                </div>
+                </div>}
             </div>
 
-            {selectedEvent && (
+            {calendarReady && selectedEvent && (
                 <div className="border-t border-slate-100 bg-slate-50 px-5 py-4">
                     <div className="flex items-start justify-between gap-4">
                         <div className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -415,7 +429,7 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
                             <LocalizedElement><InfoItem label="Estado" value={selectedEvent.estado || '—'} /></LocalizedElement>
                             {selectedEvent.motivo && <LocalizedElement><InfoItem label="Motivo" value={selectedEvent.motivo} /></LocalizedElement>}
                         </div>
-                        <LocalizedElement><button type="button" onClick={() => setSelectedEvent(null)} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100" aria-label="Cerrar detalle">
+                        <LocalizedElement><button type="button" onClick={() => setSelectedEvent(null)} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100" aria-label="Cerrar detalle">
                             <X size={15} />
                         </button></LocalizedElement>
                     </div>
@@ -423,9 +437,9 @@ export default function VacacionesCalendar({ apiBase, token, isManager, onSelect
             )}
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-100 bg-slate-50 px-5 py-3 text-xs text-slate-500">
-                <span className="inline-flex items-center gap-1.5"><Info size={14} /> <TranslatedText>Departamento:</TranslatedText> <strong className="text-slate-700">{meta.departamento || (isManager ? 'Toda la empresa' : 'General')}</strong></span>
-                <span className="inline-flex items-center gap-1.5"><Users size={14} /> <TranslatedText>Rol:</TranslatedText> <strong className="text-slate-700">{meta.role || (isManager ? 'Todos' : '—')}</strong></span>
-                {!isManager && <span className="ml-auto"><TranslatedText>Antelación mínima:</TranslatedText> {yearConfig.antelacion_minima_dias || 0} <TranslatedText>días · verde = puedes solicitar.</TranslatedText></span>}
+                <span className="inline-flex items-center gap-1.5"><Info size={14} /> <TranslatedText>Departamento:</TranslatedText> <strong className="text-slate-700">{calendarReady ? (meta.departamento || (isManager ? 'Toda la empresa' : 'General')) : '—'}</strong></span>
+                <span className="inline-flex items-center gap-1.5"><Users size={14} /> <TranslatedText>Rol:</TranslatedText> <strong className="text-slate-700">{calendarReady ? (meta.role || (isManager ? 'Todos' : '—')) : '—'}</strong></span>
+                {calendarReady && !isManager && <span className="ml-auto"><TranslatedText>Antelación mínima:</TranslatedText> {yearConfig.antelacion_minima_dias || 0} <TranslatedText>días · verde = puedes solicitar.</TranslatedText></span>}
             </div>
         </section>
     );

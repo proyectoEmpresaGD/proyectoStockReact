@@ -3,7 +3,8 @@ import { getActiveLocale } from '../../i18n/locale.js';
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import { useLanguage } from '../../i18n/LanguageContext.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ConfirmDialog from '../common/ConfirmDialog.jsx';
 import { Archive, CalendarCog, CheckCircle2, Info, LockKeyhole, Plus, RotateCcw, Save, ShieldCheck, Trash2, UsersRound } from 'lucide-react';
 
 const fallbackConfig = (year) => ({
@@ -42,6 +43,8 @@ export default function VacationYearSettings({ apiBase, token, year, onChanged }
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [yearAction, setYearAction] = useState('');
+    const [pendingYearAction, setPendingYearAction] = useState(null);
+    const yearActionLock = useRef(false);
     const [message, setMessage] = useState('');
     const [error, setError] = useState('');
 
@@ -138,13 +141,26 @@ export default function VacationYearSettings({ apiBase, token, year, onChanged }
         }
     };
 
-    const runYearAction = async (action) => {
-        const isClose = action === 'close';
-        const prompt = isClose
-            ? `Vas a cerrar definitivamente el ejercicio ${year}. No se podrán modificar solicitudes ni saldos hasta que lo reabras. ¿Continuar?`
-            : `Vas a reabrir el ejercicio ${year} en modo preparación. Las solicitudes permanecerán cerradas hasta que las actives manualmente. ¿Continuar?`;
-        if (!window.confirm(prompt)) return;
+    useEffect(() => {
+        setPendingYearAction(null);
+    }, [year, token]);
 
+    const requestYearAction = (action) => {
+        if (!token || loading || saving || yearActionLock.current) return;
+        setPendingYearAction({ action, year, token });
+    };
+    const currentConfirmation = pendingYearAction?.year === year && pendingYearAction?.token === token
+        ? pendingYearAction : null;
+
+    const runYearAction = async () => {
+        if (!currentConfirmation || yearActionLock.current || loading || saving) return;
+        const { action } = currentConfirmation;
+        const isClose = action === 'close';
+        if (isClose === Boolean(config.cerrado)) {
+            setPendingYearAction(null);
+            return;
+        }
+        yearActionLock.current = true;
         setYearAction(action);
         setError('');
         setMessage('');
@@ -163,7 +179,9 @@ export default function VacationYearSettings({ apiBase, token, year, onChanged }
         } catch (err) {
             setError(err?.message || `No se pudo ${isClose ? 'cerrar' : 'reabrir'} el ejercicio.`);
         } finally {
+            yearActionLock.current = false;
             setYearAction('');
+            setPendingYearAction(null);
         }
     };
 
@@ -331,7 +349,7 @@ export default function VacationYearSettings({ apiBase, token, year, onChanged }
                                     : 'El cierre anual solo se permite cuando no queden solicitudes pendientes. Después protege solicitudes, saldos y política frente a cambios accidentales.'}</TranslatedText>
                             </p>
                         </div>
-                        <button type="button" disabled={Boolean(yearAction)} onClick={() => runYearAction(config.cerrado ? 'reopen' : 'close')} className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50 ${config.cerrado ? 'bg-sky-700 text-white' : 'bg-amber-600 text-white'}`}>
+                        <button type="button" disabled={Boolean(yearAction) || loading || saving} onClick={() => requestYearAction(config.cerrado ? 'reopen' : 'close')} className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50 ${config.cerrado ? 'bg-sky-700 text-white' : 'bg-amber-600 text-white'}`}>
                             {config.cerrado ? <RotateCcw size={15} /> : <Archive size={15} />}
                             {yearAction ? 'Procesando…' : config.cerrado ? `Reabrir ${year}` : `Cerrar ejercicio ${year}`}
                         </button>
@@ -339,9 +357,22 @@ export default function VacationYearSettings({ apiBase, token, year, onChanged }
                 </div>
 
                 {loading && <p className="text-sm text-slate-500"><TranslatedText>Cargando configuración…</TranslatedText></p>}
-                {error && <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
-                {message && <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}
+                {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+                {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</p>}
             </form>
+            {currentConfirmation && (
+                <ConfirmDialog
+                    title={t(currentConfirmation.action === 'close' ? 'Cerrar ejercicio {year}' : 'Reabrir ejercicio {year}', { year })}
+                    message={t(currentConfirmation.action === 'close'
+                        ? 'Vas a cerrar definitivamente el ejercicio {year}. No se podrán modificar solicitudes ni saldos hasta que lo reabras. ¿Continuar?'
+                        : 'Vas a reabrir el ejercicio {year} en modo preparación. Las solicitudes permanecerán cerradas hasta que las actives manualmente. ¿Continuar?', { year })}
+                    confirmLabel={currentConfirmation.action === 'close' ? 'Cerrar ejercicio' : 'Reabrir ejercicio'}
+                    destructive={currentConfirmation.action === 'close'}
+                    onConfirm={runYearAction}
+                    onCancel={() => { if (!yearActionLock.current) setPendingYearAction(null); }}
+                    loading={Boolean(yearAction)}
+                />
+            )}
         </section>
     );
 }

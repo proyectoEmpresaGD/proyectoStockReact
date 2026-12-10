@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
 
+// El paquete conserva de manera explícita la reversión de la lógica original
+// de Compras. Estas pruebas verifican el contrato ACTUAL sin reinstaurar la
+// lógica distinta de IVA 04/16/diagnóstico de la propuesta revertida.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const modelSource = await readFile(path.join(root, 'server/models/Postgres/intrastat.js'), 'utf8');
 const controllerSource = await readFile(path.join(root, 'server/controllers/intrastat.js'), 'utf8');
@@ -28,85 +31,93 @@ function createModel(queryResult = []) {
         methodBody(modelSource, '    static async getFacturasCompraFueraDeMes(', '    static async getFacturasCompraByList('),
         methodBody(modelSource, '    static async getLineasComprasIntrastatFaltantesPorMes(', '    static async getFacturasCompraConIvaIncorrectoByList('),
     ].join('\n');
-    // El bloque del filtro por mes ya contiene el método de resumen.
     const Klass = vm.runInNewContext(`(class IntraTest { ${source} })`, { pool, Date, String, Number });
     return { Klass, calls };
 }
 
-test('agosto/septiembre se incluyen por la fecha contable de octubre, no por la fecha del documento', async () => {
-    const { Klass, calls } = createModel([{
-        codserfaccompra: 'C', nfaccompra: '120', fecha_factura: '2026-10-03', codiva: '16',
-    }]);
+test('la recuperación de Compras filtra por fecconta y mantiene IVA 04', async () => {
+    const { Klass, calls } = createModel([{ codserfaccompra: 'C', nfaccompra: '120' }]);
     const rows = await Klass.getLineasComprasIntrastatFaltantesPorMes({
         mesIntrastat: '2026-10',
         facturasExistentes: ['C-019'],
-        facturasPermitidas: ['C-120'],
-        codigosPermitidos: ['04', '16'],
     });
     assert.equal(rows.length, 1);
     assert.deepEqual(Array.from(calls[0].params.slice(0, 2)), ['2026-10-01', '2026-11-01']);
-    assert.deepEqual(Array.from(calls[0].params[2]), ['C-120']);
-    assert.deepEqual(Array.from(calls[0].params[4]), ['04', '16']);
+    assert.deepEqual(Array.from(calls[0].params[2]), ['C-019']);
     assert.match(calls[0].sql, /f\.fecconta >= \$1/);
     assert.match(calls[0].sql, /f\.fecconta < \$2/);
-    assert.match(calls[0].sql, /l\.codiva AS text\)\), 2, '0'\)\s*= ANY\(\$5::text\[\]\)/);
+    assert.match(calls[0].sql, /l\.codiva[\s\S]*\) = '04'/);
     assert.doesNotMatch(calls[0].sql, /a\.fecha\s*[<>]/);
 });
 
-test('sin mes válido o sin facturas elegibles no selecciona facturas sin restricciones', async () => {
+test('mes malformado o inexistente: no se lanza una consulta con fechas imposibles', async () => {
     const { Klass, calls } = createModel();
-    assert.equal((await Klass.getLineasComprasIntrastatFaltantesPorMes({ mesIntrastat: '2026-10' })).length, 0);
-    assert.equal((await Klass.getLineasComprasIntrastatFaltantesPorMes({ mesIntrastat: '2026-13', facturasPermitidas: ['C-120'] })).length, 0);
+    for (const mesIntrastat of ['', '2026-13', '2026-00', '2026-1', 'n/a']) {
+        assert.equal((await Klass.getLineasComprasIntrastatFaltantesPorMes({ mesIntrastat })).length, 0);
+    }
     assert.equal(calls.length, 0);
 });
 
-test('el diagnóstico inspecciona todas las facturas del mes con 04 y 16', async () => {
+test('la recuperación histórica admite facturas no presentes en Excel cuando se selecciona mes', async () => {
     const { Klass, calls } = createModel([{ codserfaccompra: 'C', nfaccompra: '120' }]);
-    await Klass.getResumenComprasPorFechaContable({ mesIntrastat: '2026-10' });
-    assert.deepEqual(Array.from(calls[0].params.slice(0, 2)), ['2026-10-01', '2026-11-01']);
-    assert.deepEqual(Array.from(calls[0].params[2]), ['04', '16']);
-    assert.match(calls[0].sql, /FROM faccompra f\s+LEFT JOIN albcompra a/);
-    assert.match(calls[0].sql, /lineas_iva_no_permitido/);
-    assert.match(calls[0].sql, /lineas_aptas/);
-});
-
-test('el filtro del Excel también detecta referencias inexistentes en faccompra', async () => {
-    const { Klass, calls } = createModel([]);
-    await Klass.getFacturasCompraFueraDeMes({
-        mesIntrastat: '2026-10',
-        facturasList: [{ codserfaccompra: 'C', nfaccompra: '120' }],
+    const result = await Klass.getLineasComprasIntrastatFaltantesPorMes({
+        mesIntrastat: '2026-10', facturasExistentes: [],
     });
-    assert.match(calls[0].sql, /LEFT JOIN faccompra f/);
-    assert.match(calls[0].sql, /WHEN NOT existe THEN/);
-    assert.deepEqual(Array.from(calls[0].params.slice(2)), ['2026-10-01', '2026-11-01']);
+    assert.equal(result.length, 1);
+    assert.equal(calls[0].params.length, 2);
+    assert.doesNotMatch(calls[0].sql, /<> ALL\(\$3::text\[\]\)/);
 });
 
-test('factura de IVA 16 con líneas válidas no se excluye', () => {
+test('el filtro de facturas de Compras conserva las fechas contables del mes', async () => {
+    const { Klass, calls } = createModel([{ codserfaccompra: 'C', nfaccompra: '120' }]);
+    const rows = await Klass.getFacturasCompraFueraDeMes({
+        mesIntrastat: '2026-10', facturasList: [{ codserfaccompra: ' C ', nfaccompra: '120' }],
+    });
+    assert.equal(rows.length, 1);
+    assert.match(calls[0].sql, /FROM faccompra/);
+    assert.match(calls[0].sql, /fecconta IS NULL/);
+    assert.match(calls[0].sql, /fecconta < \$2::date/);
+    assert.match(calls[0].sql, /fecconta >= \$3::date/);
+    assert.deepEqual(Array.from(calls[0].params[0]), ['C-120']);
+    assert.deepEqual(Array.from(calls[0].params.slice(1)), ['2026-10-01', '2026-11-01']);
+});
+
+test('sin referencias o rango válido no se consulta el filtro de fechas', async () => {
+    const { Klass, calls } = createModel();
+    assert.deepEqual(Array.from(await Klass.getFacturasCompraFueraDeMes({ mesIntrastat: '2026-10' })), []);
+    assert.deepEqual(Array.from(await Klass.getFacturasCompraFueraDeMes({
+        mesIntrastat: '2026-13', facturasList: [{ codserfaccompra: 'A', nfaccompra: '1' }],
+    })), []);
+    assert.equal(calls.length, 0);
+});
+
+test('las líneas válidas con IVA 16 no se marcan incorrectas en el diagnóstico auxiliar', () => {
     assert.equal(motivoExclusionCompra({ albaranes: 1, lineas: 2, lineas_aptas: 2, codigos_iva: '16' }), '');
 });
 
-test('las exclusiones indican albarán ausente, falta de líneas e IVA no permitido', () => {
+test('el diagnóstico auxiliar explica exclusiones con IVA o albaranes incorrectos', () => {
     assert.match(motivoExclusionCompra({ albaranes: 0 }), /albaranes/i);
     assert.match(motivoExclusionCompra({ albaranes: 1, lineas: 0 }), /líneas/i);
     assert.match(motivoExclusionCompra({ albaranes: 1, lineas: 2, lineas_iva_no_permitido: 1, codigos_iva: '21' }), /21/);
 });
 
-test('las facturas sin importe y solo auxiliares se explican', () => {
+test('el diagnóstico auxiliar distingue líneas auxiliares, importe cero y producto sin referencia', () => {
     assert.match(motivoExclusionCompra({ albaranes: 1, lineas: 2, lineas_sin_importe: 2 }), /cero/);
     assert.match(motivoExclusionCompra({ albaranes: 1, lineas: 1, lineas_auxiliares: 1 }), /auxiliares/);
     assert.match(motivoExclusionCompra({ albaranes: 1, lineas: 1, lineas_sin_producto: 1 }), /referencia/);
 });
 
-test('diagnóstico conserva la referencia y el origen de la exclusión', () => {
+test('el diagnóstico auxiliar conserva referencia y fecha contable', () => {
     const result = diagnosticoCompra({ codserfaccompra: ' C ', nfaccompra: ' 003 ', fecha_contable: '2026-10-06', codprove: 'P2' }, 'IVA ajeno');
     assert.equal(result.factura, 'C-003');
     assert.equal(result.fechaContable, '2026-10-06');
-    assert.equal(result.origen, 'BASE DE DATOS');
 });
 
-test('controller exige mes contable solo a Compras y devuelve diagnóstico fuera del Excel', () => {
-    assert.match(controllerSource, /tipo === 'compras' && !IntrastatModel\.getRangoMesIntrastat\(mesIntrastat\)/);
-    assert.match(controllerSource, /getResumenComprasPorFechaContable\(/);
-    assert.match(controllerSource, /facturasExcluidas: Array\.from\(exclusionesMap\.values\(\)\)/);
-    assert.match(controllerSource, /facturasPermitidas: Array\.from\(facturasPermitidas\)/);
+test('el controlador mantiene el flujo histórico sin aplicar la lógica revertida', () => {
+    assert.match(controllerSource, /tipo ===\s*'compras'/);
+    assert.match(controllerSource, /\.generarCompras\(/);
+    assert.match(controllerSource, /getFacturasCompraConIvaNoPermitidoByList\(/);
+    assert.match(controllerSource, /getLineasComprasIntrastatFaltantesPorMes\(/);
+    assert.match(controllerSource, /codigosPermitidos:\s*\[\s*'04',\s*'16'/);
+    assert.doesNotMatch(controllerSource, /getResumenComprasPorFechaContable\(/);
 });

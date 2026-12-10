@@ -1,3 +1,4 @@
+import { discardResponseBody, discardReader } from './externalResponseCleanup.js';
 /** Transportes CDI limitados al circuito logístico. Nunca usa la clave en el navegador. */
 import { CdiReadError, createCdiReadOnlyClient } from './cdiReadOnlyClient.js';
 import { LogisticsError } from './sgaCdiLogisticsContracts.js';
@@ -47,7 +48,7 @@ export function createSgaCdiLogisticsClient({ env = process.env, fetchImpl = glo
         let result;
         try {
             const limit = 2 * 1024 * 1024;
-            if (Number(response.headers?.get('content-length') || 0) > limit) throw new Error('too large');
+            if (Number(response.headers?.get('content-length') || 0) > limit) { discardResponseBody(response); throw new Error('too large'); }
             const reader = response.body?.getReader();
             if (!reader) throw new Error('empty');
             const blocks = []; let size = 0;
@@ -59,7 +60,7 @@ export function createSgaCdiLogisticsClient({ env = process.env, fetchImpl = glo
                     if (size > limit) throw new Error('too large');
                     blocks.push(value);
                 }
-            } finally { reader.releaseLock(); }
+            } catch (error) { discardReader(reader); throw error; } finally { reader.releaseLock(); }
             const bytes = new Uint8Array(size); let pos = 0;
             for (const block of blocks) { bytes.set(block, pos); pos += block.byteLength; }
             result = JSON.parse(new TextDecoder().decode(bytes));

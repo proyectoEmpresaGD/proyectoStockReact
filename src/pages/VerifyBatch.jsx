@@ -1,3 +1,4 @@
+import { verifyUploadSelectionError, VERIFY_LIMIT_MESSAGE } from '../../shared/verifyUploadLimits.js';
 import { translateCurrent } from '../i18n/translations.js';
 import TranslatedText from '../i18n/TranslatedText.jsx';
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
@@ -57,7 +58,7 @@ export default function VerifyBatch() {
     };
 
     return (
-        <PageShell maxWidth="max-w-7xl">
+        <PageShell maxWidth="max-w-7xl" className="cjm-phase5d-verify">
             <LocalizedElement><PageHeader
                 eyebrow="Documentos · Integridad"
                 title="Verificación de PDFs"
@@ -71,14 +72,18 @@ export default function VerifyBatch() {
             /></LocalizedElement>
 
             <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-                <section className="cjm-card rounded-3xl p-4 sm:p-6">
-                    <Dropzone onFiles={setFiles} />
+                <section className="cjm-card rounded-3xl p-4 sm:p-6" aria-busy={loading}>
+                    <Dropzone onFiles={(selection) => {
+                        setFiles(selection);
+                        setError(selection.length ? verifyUploadSelectionError(selection) : '');
+                    }} />
+                    <p className="cjm-muted mt-2 text-xs"><TranslatedText>{VERIFY_LIMIT_MESSAGE}</TranslatedText></p>
                     <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                         <label>
                             <span className="cjm-control-label"><TranslatedText>Referencia global opcional</TranslatedText></span>
                             <LocalizedElement><input className="cjm-input min-h-11 rounded-xl px-3 py-2.5" placeholder="Usar la referencia extraída del PDF" value={operator} onChange={(event) => setOperator(event.target.value)} /></LocalizedElement>
                         </label>
-                        <button type="button" onClick={handleVerify} disabled={loading || !files.length} className="cjm-primary-button self-end sm:min-w-36">
+                        <button type="button" onClick={handleVerify} disabled={loading || !files.length || Boolean(verifyUploadSelectionError(files))} className="cjm-primary-button self-end sm:min-w-36">
                             {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" /> : <FileCheck2 className="h-4 w-4" aria-hidden="true" />}
                             <TranslatedText>{loading ? 'Verificando…' : 'Verificar'}</TranslatedText>
                         </button>

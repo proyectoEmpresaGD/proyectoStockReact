@@ -8,6 +8,8 @@ import { COMMERCIAL_REPORT_TYPES as types } from '../../shared/commercialReportC
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
 import { formatReportNumber } from '../../shared/reportNumberFormat.js';
 import { reportYearVariance, varianceReadingNote } from '../../shared/reportYearVariance.js';
+import { assertReportFile } from '../utils/reportDownload.js';
+import { createReportPreviewGate } from '../utils/reportPreviewGate.js';
 
 const localISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' });
 const startOfYear = (date) => `${date.slice(0, 4)}-01-01`;
@@ -41,15 +43,23 @@ function CommercialBarChart({ items = [], metric = 'importe', mode = 'ranking', 
   const max = Math.max(0, ...list.map(item => Math.abs(Number(item.value || 0))));
   const diverging = mode === 'difference' || list.some(item => Number(item.value) < 0);
   if (metric === 'cantidad') return <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-    <h3 className="text-base font-semibold text-slate-900">{title}</h3><p className="mt-1 mb-5 text-xs text-slate-500">{COMMERCIAL_GUIDES[type] || description}</p>
-    {!max ? <p className="text-sm text-slate-600">No hay cantidades netas positivas en el período.</p> : <ol className="space-y-4">{list.map((item,i)=><li key={`${item.label}-${i}`}>
-      <div className="mb-1 flex items-baseline justify-between gap-3 text-sm"><span className="min-w-0 break-words font-medium text-slate-700"><span className="mr-2 text-xs text-slate-400">{String(i+1).padStart(2,'0')}</span>{item.label}</span><span className="shrink-0 font-semibold tabular-nums">{quantity(item.value)}</span></div>
-      <div className="h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-700" style={{width:`${Math.max(0,Number(item.value))/max*100}%`}} /></div>
-    </li>)}</ol>}
+    <h3 className="text-base font-semibold text-slate-900">{title}</h3><p className="mt-1 mb-5 text-xs text-slate-500">{description}</p>
+    {!max ? <p className="text-sm text-slate-600">No hay cantidades netas diferentes de cero en el período.</p> : <ol className="space-y-4">{list.map((item,i)=>{
+      const value = Number(item.value || 0);
+      const width = Math.abs(value) / max * 100;
+      return <li key={`${item.label}-${i}`}>
+        <div className="mb-1 flex items-baseline justify-between gap-3 text-sm"><span className="min-w-0 break-words font-medium text-slate-700"><span className="mr-2 text-xs text-slate-400">{String(i+1).padStart(2,'0')}</span>{item.label}</span><span className="shrink-0 font-semibold tabular-nums">{quantity(value)}</span></div>
+        {diverging ? <div aria-hidden="true" className="flex h-3 overflow-hidden rounded-full bg-slate-100">
+          <div className="flex w-1/2 justify-end border-r border-slate-500">{value < 0 && <div className="h-full rounded-l-full bg-rose-700" style={{width:`${width}%`}} />}</div>
+          <div className="w-1/2">{value > 0 && <div className="h-full rounded-r-full bg-teal-700" style={{width:`${width}%`}} />}</div>
+        </div> : <div aria-hidden="true" className="h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-700" style={{width:`${width}%`}} /></div>}
+      </li>;
+    })}</ol>}
+    {diverging && max > 0 && <p className="mt-4 text-xs text-slate-600">El centro marca cero: turquesa indica cantidad neta positiva; rojo, devoluciones o rectificativas netas negativas. El valor numérico mantiene su signo.</p>}
   </section>;
   return <div className="rounded-2xl border border-slate-200 bg-white p-4">
     <h3 className="mb-2 text-sm font-semibold text-slate-800">{title}</h3>
-    {description && <p className="mb-3 text-sm leading-relaxed text-slate-700"><strong>Qué representa:</strong> {COMMERCIAL_GUIDES[type] || description}</p>}
+    {description && <p className="mb-3 text-sm leading-relaxed text-slate-700"><strong>Qué representa:</strong> {description}</p>}
     {max <= 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
       No hay {metric === 'cantidad' ? 'cantidades' : 'importes'} diferentes de cero en este informe. Consulta el detalle para comprobar si existen clientes o documentos sin actividad.</p>
       : <div className="overflow-x-auto"><svg viewBox={`0 0 840 ${list.length * 42 + 28}`} className="w-full min-w-[580px]" role="img" aria-label="Barras con signos positivos y negativos para los resultados principales">
@@ -111,6 +121,31 @@ function CommercialMonthlyChart({ items = [], from = '', to = '', description = 
   </div>;
 }
 
+// Una sola consulta geográfica alimenta la comparación general y esta vista
+// por vendedor. Cambiar el selector no envía nuevas peticiones ni suma cifras.
+function CommercialRepresentativeEvolution({ items = [], from = '', to = '', partial = false, scopeLabel = '' }) {
+  const [selected, setSelected] = useState('');
+  if (!items.length) return null;
+  const current = items.find(item => item.representante === selected) || items[0];
+  return <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5" aria-label="Evolución mensual por representante">
+    <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <div>
+        <h3 className="text-base font-semibold text-slate-900">Evolución mensual por representante</h3>
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">{scopeLabel || 'Todos los territorios autorizados'} · Facturación del vendedor de cada factura, comparada con el mismo período del año anterior.</p>
+      </div>
+      <label className="min-w-0 text-sm font-semibold text-slate-700 md:min-w-[240px]">Representante
+        <select className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus-visible:ring-2 focus-visible:ring-teal-700"
+          value={current.representante} onChange={event=>setSelected(event.target.value)}>
+          {items.map(item => <option key={item.representante} value={item.representante}>{item.representanteNombre || (item.representante ? `Código ${item.representante}` : 'Sin representante asignado')}</option>)}
+        </select>
+      </label>
+    </div>
+    <p className="mt-3 text-sm text-slate-700">Facturación {from.slice(0,4)}: <strong className="tabular-nums">{money(current.actual)}</strong> · {Number(from.slice(0,4))-1}: <strong className="tabular-nums">{money(current.anterior)}</strong></p>
+    <CommercialMonthlyChart items={current.monthly} from={from} to={to} partial={partial}
+      description="Comparativa de las facturas autorizadas atribuidas a este representante. Incluye abonos y respeta los días inicial y final del filtro." />
+  </section>;
+}
+
 const inputClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400';
 
 export default function InformesComercialesPage({ embedded = false }) {
@@ -136,10 +171,31 @@ export default function InformesComercialesPage({ embedded = false }) {
   const [suggestions, setSuggestions] = useState([]);
   const [selectedClient, setSelectedClient] = useState('');
   const [report, setReport] = useState(null);
+  const [activityDetail, setActivityDetail] = useState(null);
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const downloadRef = useRef(null);
+  useEffect(() => {
+    setDownloading(false);
+    return () => { downloadRef.current?.abort(); downloadRef.current = null; };
+  }, [token, allowed]);
   const searchSelectionRef = useRef('');
+  // Las vistas previas son sustituibles: nunca se muestran resultados obtenidos
+  // con filtros anteriores, aunque las respuestas HTTP lleguen desordenadas.
+  const previewGate = useRef(null);
+  if (!previewGate.current) previewGate.current = createReportPreviewGate();
+  useEffect(() => {
+    setBusy(false); setReport(null); setActivityDetail(null); setError('');
+    return () => previewGate.current.invalidate();
+  }, [token, allowed]);
+  const invalidateReport = () => {
+    previewGate.current.invalidate();
+    setBusy(false);
+    setError('');
+    setReport(null);
+    setActivityDetail(null);
+  };
   const own = String(user?.codrepre || '').trim();
   const team = Array.isArray(user?.codrepres)
     ? user.codrepres : String(user?.codrepres || '').replace(/[{}\"]/g, '').split(',');
@@ -225,16 +281,22 @@ export default function InformesComercialesPage({ embedded = false }) {
     if (!res.ok) throw new Error('No se han podido cargar los clientes del informe.');
     return res.json();
   };
-  const request = async (format = 'preview') => {
+  const request = async (format = 'preview', overrideFilters = {}) => {
     const file = format !== 'preview';
+    if (downloadRef.current) return;
     if (!datesValid || !allowed) { setError('Selecciona un período válido dentro del mismo ejercicio.'); return; }
     if (type === 'articulos_cliente' && !selectedClient) { setError('Selecciona un cliente de la lista antes de consultar sus artículos.'); return; }
     setError('');
-    if (file) setDownloading(true); else setBusy(true);
+    if (file) setDownloading(true);
+    else { setBusy(true); setReport(null); }
     const controller = new AbortController();
+    if (file) downloadRef.current = controller;
+    const previewId = file ? null : previewGate.current.begin(controller);
     const timeout = window.setTimeout(() => controller.abort(), 90000);
+    const requestParams = params();
+    for (const [key, value] of Object.entries(overrideFilters)) requestParams.set(key, value);
     try {
-      const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/commercial-reports/${format}?${params().toString()}`, {
+      const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/commercial-reports/${format}?${requestParams.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
         signal: controller.signal,
       });
@@ -244,6 +306,9 @@ export default function InformesComercialesPage({ embedded = false }) {
       }
       if (file) {
         const blob = await res.blob();
+        await assertReportFile(blob, format);
+        if (downloadRef.current !== controller) return;
+        if (controller.signal.aborted) throw new DOMException('Consulta cancelada', 'AbortError');
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -252,11 +317,51 @@ export default function InformesComercialesPage({ embedded = false }) {
           || `CJM_Comercial_${type}_${from}_${to}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
         document.body.appendChild(a); a.click(); a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 3000);
-      } else setReport(await res.json());
-    } catch (err) { setError(err.name === 'AbortError' ? 'El informe ha superado el tiempo máximo de espera (90 s). Prueba un período o país más reducido.' : (err.message || 'No se ha podido generar el informe.')); }
-    finally { window.clearTimeout(timeout); if (file) setDownloading(false); else setBusy(false); }
+      } else {
+        const body = await res.json();
+        if (previewGate.current.isCurrent(previewId)) setReport(body);
+      }
+    } catch (err) {
+      // La cancelación voluntaria no es un error. Los abortos por tiempo
+      // agotado de una petición vigente sí conservan su mensaje de aviso.
+      if (file ? downloadRef.current === controller : previewGate.current.isCurrent(previewId)) {
+        setError(err.name === 'AbortError'
+          ? 'El informe ha superado el tiempo máximo de espera (90 s). Prueba un período o país más reducido.'
+          : (err.message || 'No se ha podido generar el informe.'));
+      }
+    } finally {
+      window.clearTimeout(timeout);
+      if (file) {
+        if (downloadRef.current === controller) { downloadRef.current = null; setDownloading(false); }
+      }
+      else if (previewGate.current.isCurrent(previewId)) {
+        previewGate.current.complete(previewId);
+        setBusy(false);
+      }
+    }
   };
-  const clear = () => { setSearch(''); setSelectedClient(''); searchSelectionRef.current = ''; setSuggestions([]); setReport(null); };
+  const clear = () => { setSearch(''); setSelectedClient(''); searchSelectionRef.current = ''; setSuggestions([]); invalidateReport(); };
+  const openPortfolioClients = (item, period) => {
+    const selectedTerritory = type === 'provincias' ? provincia : pais;
+    const requiredTerritory = type === 'provincias' ? item.provincia : item.pais;
+    if (!requiredTerritory) return;
+    // Si hay que cargar otro territorio, descartar cualquier vista previa en vuelo.
+    if (!selectedTerritory || selectedTerritory !== requiredTerritory) invalidateReport();
+    setActivityDetail({ representante: item.representante, period, territory: item.etiqueta });
+    // Si el informe está agrupado por países, pasar al detalle del país
+    // mediante el mismo endpoint y los mismos permisos: nunca se envía
+    // al cliente una lista de clientes de territorios no seleccionados.
+    if (!selectedTerritory || selectedTerritory !== requiredTerritory) {
+      if (type === 'provincias') setProvincia(requiredTerritory);
+      else setPais(requiredTerritory);
+      request('preview', type === 'provincias'
+        ? { provincia: requiredTerritory } : { pais: requiredTerritory });
+    }
+  };
+  const visibleActivityClients = (report?.portfolioClients || []).filter(item => activityDetail
+    && item.representante === activityDetail.representante
+    && (activityDetail.period === 'actual' ? item.clientesConActual
+      : activityDetail.period === 'anterior' ? item.clientesConAnterior : item.clientesSinAmbos));
   const activeSection = COMMERCIAL_SECTIONS.find(section => section.modes.some(([id]) => id === type));
   const changeReportType = next => { setType(next); if (role !== 'admin') setRepresentante(''); setPais(''); setProvincia(''); clear(); setError(''); };
   const summary = report?.summary;
@@ -268,7 +373,7 @@ export default function InformesComercialesPage({ embedded = false }) {
   if (!allowed) return <main className="p-6" role="alert">Los informes comerciales están reservados al administrador durante las pruebas.</main>;
 
   const PageContainer = embedded ? 'div' : 'main';
-  return <PageContainer className={embedded ? "w-full space-y-5 text-slate-900" : "mx-auto max-w-7xl space-y-5 px-4 py-7 text-slate-900 sm:px-6"}>
+  return <PageContainer className={embedded ? "cjm-reports w-full space-y-5 text-slate-900" : "cjm-reports mx-auto max-w-7xl space-y-5 px-4 py-7 text-slate-900 sm:px-6"}>
     {!embedded && <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
       <Link to="/clients" className="inline-flex items-center gap-2 text-sm text-slate-500 hover:text-slate-900"><FiArrowLeft /> Volver a Clientes</Link>
       <div className="mt-4 flex items-start gap-3"><div className="rounded-xl bg-slate-900 p-3 text-white"><FiFileText size={23}/></div>
@@ -297,7 +402,7 @@ export default function InformesComercialesPage({ embedded = false }) {
       </label>}
       {type === 'analisis_clientes' && <div className="mt-4 max-w-md">
         <label className="text-sm font-medium" htmlFor="actividad-clientes">Actividad comercial</label>
-        <select id="actividad-clientes" className={`mt-1 mb-3 ${inputClass}`} value={actividad} onChange={e=>{setActividad(e.target.value);setReport(null);}}>
+        <select id="actividad-clientes" className={`mt-1 mb-3 ${inputClass}`} value={actividad} onChange={e=>{setActividad(e.target.value);invalidateReport();}}>
           <option value="todos">Todos los clientes autorizados</option>
           <option value="cartera">Cartera actual</option>
           <option value="activos">Con facturas</option>
@@ -309,7 +414,7 @@ export default function InformesComercialesPage({ embedded = false }) {
         </select>
         <label className="text-sm font-medium" htmlFor="orden-clientes">Ordenar clientes por</label>
         <select id="orden-clientes" className={`mt-1 ${inputClass}`} value={ordenClientes}
-          onChange={(e) => { setOrdenClientes(e.target.value); setReport(null); }}>
+          onChange={(e) => { setOrdenClientes(e.target.value); invalidateReport(); }}>
           <option value="facturacion">Los que más facturan actualmente</option>
           <option value="caidas">Los que más han bajado</option>
           <option value="crecimiento">Los que más han crecido</option>
@@ -328,8 +433,8 @@ export default function InformesComercialesPage({ embedded = false }) {
       </div>
       {(hasTeam || (role === 'admin' && representante)) && <p className="mt-2 text-xs text-slate-600">{cartera === 'propia' && role !== 'admin' ? 'Solo facturas de tu código principal y clientes de tu cartera actual.' : 'Se incluyen las facturas del representante principal y sus subrepresentantes autorizados, además de la cartera actual.'}</p>}
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <label className="text-sm font-medium">Desde<input type="date" className={`mt-1 ${inputClass}`} value={from} onChange={(e) => {setFrom(e.target.value); setReport(null);}}/></label>
-        <label className="text-sm font-medium">Hasta<input type="date" className={`mt-1 ${inputClass}`} value={to} onChange={(e) => {setTo(e.target.value); setReport(null);}}/></label>
+        <label className="text-sm font-medium">Desde<input type="date" className={`mt-1 ${inputClass}`} value={from} onChange={(e) => {setFrom(e.target.value); invalidateReport();}}/></label>
+        <label className="text-sm font-medium">Hasta<input type="date" className={`mt-1 ${inputClass}`} value={to} onChange={(e) => {setTo(e.target.value); invalidateReport();}}/></label>
         {(hasTeam || (role === 'admin' && (isProductType(type) || type === 'analisis_clientes') && representante)) && <label className="text-sm font-medium">Cartera<select className={`mt-1 ${inputClass}`} value={cartera} onChange={(e)=>{setCartera(e.target.value); if (role !== 'admin') setRepresentante(''); setPais(''); setProvincia(''); setPaises([]); setProvincias([]); clear();}}><option value="equipo">{role === 'admin' ? 'Representante + subrepresentantes' : 'Mi cartera + subrepresentantes'}</option><option value="propia">{role === 'admin' ? 'Solo representante seleccionado' : 'Solo mi cartera'}</option></select></label>}
         {canSelectRepresentative && <label className="text-sm font-medium">Representante<select className={`mt-1 ${inputClass}`} value={representante} onChange={(e)=>{setRepresentante(e.target.value); setPais(''); setProvincia(''); setPaises([]); setProvincias([]); clear();}}><option value="">{role === 'admin' ? 'Todos los representantes' : 'Todos los representantes autorizados'}</option>{representativeOptions.filter(r => role === 'admin' || cartera !== 'propia' || r.codigo === own).map((r)=><option key={r.codigo} value={r.codigo}>{r.nombre || `Sin nombre registrado (código ${r.codigo})`}</option>)}</select></label>}
       {hasCountryFilter && type !== 'articulos_cliente' && <div className="min-w-0">
@@ -353,17 +458,17 @@ export default function InformesComercialesPage({ embedded = false }) {
         <SearchBarClients
           key={`${type}-${cartera}-${representante}-${pais}-${provincia}-${from}-${to}`}
           inputId="comercial-report-search" label={type === 'articulos_cliente' ? 'Selecciona el cliente (obligatorio)' : 'Buscar cliente (opcional)'} placeholder="Razón social o código"
-          searchTerm={search} setSearchTerm={(val)=>{setSearch(val); setSelectedClient(''); searchSelectionRef.current=''; setReport(null);}}
+          searchTerm={search} setSearchTerm={(val)=>{setSearch(val); setSelectedClient(''); searchSelectionRef.current=''; invalidateReport();}}
           suggestions={suggestions} setSuggestions={setSuggestions} portfolioView={cartera}
           loadSuggestions={loadReportClientSuggestions}
-          handleSuggestionClick={(client)=>{searchSelectionRef.current=String(client.codclien);setSelectedClient(String(client.codclien));setReport(null);}}
-          handleSearchEnter={()=>{if (!searchSelectionRef.current) setSelectedClient('');setReport(null);}}
+          handleSuggestionClick={(client)=>{searchSelectionRef.current=String(client.codclien);setSelectedClient(String(client.codclien));invalidateReport();}}
+          handleSearchEnter={()=>{if (!searchSelectionRef.current) setSelectedClient('');invalidateReport();}}
           showSearchButton={false} minSearchChars={2} debounceMs={200}/>
         {selectedClient && <button className="mt-2 text-xs underline" type="button" onClick={clear}>Quitar cliente seleccionado</button>}
       </div>}
       <p className="mt-4 text-xs text-slate-600">Filtros activos: {from} a {to} · {cartera === 'propia' ? 'Cartera propia' : 'Cartera autorizada'}{provinceMode ? ` · ${provincia ? `Provincia ${provincias.find(r=>r.codigo===provincia)?.nombre || provincia}` : 'Todas las provincias de España'}` : pais && hasCountryFilter ? ` · País ${paises.find(r=>r.codigo===pais)?.nombre || pais}` : ''}{selectedClient ? ` · Cliente ${selectedClient}` : ''}{isProductType(type) ? ` · Ranking por ${orden}` : ''} · Comparado con el año anterior.</p>
       <div className="mt-5 flex flex-wrap gap-3">
-        <button type="button" onClick={() => request('preview')} disabled={busy || downloading || !datesValid || (type === 'analisis_clientes' && (loadingPaises || !!errorPaises)) || (type === 'articulos_cliente' && !selectedClient)}
+        <button type="button" onClick={() => {setActivityDetail(null); request('preview');}} disabled={busy || downloading || !datesValid || (type === 'analisis_clientes' && (loadingPaises || !!errorPaises)) || (type === 'articulos_cliente' && !selectedClient)}
           className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><FiRefreshCcw />{busy ? 'Consultando…' : 'Ver informe'}</button>
         <button type="button" onClick={() => request('excel')} disabled={busy || downloading || !datesValid || (type === 'analisis_clientes' && (loadingPaises || !!errorPaises)) || (type === 'articulos_cliente' && !selectedClient)}
           className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50"><FiDownload />{downloading ? 'Preparando Excel…' : 'Descargar Excel'}</button>
@@ -410,7 +515,7 @@ export default function InformesComercialesPage({ embedded = false }) {
         </div>}
         {(type === 'paises' || type === 'provincias') && <CommercialMonthlyChart items={report.monthly || []} from={from} to={to} description={chartHelp?.monthly} partial={summary.totalesParciales}/>}
         {isProductType(type) && <div className="mt-4 space-y-4">
-          <CommercialBarChart items={report.charts || []} metric="cantidad" title="Top 10 · referencias por cantidad neta" description="Ranking del período actual. Cada barra identifica una referencia y su mercado o cliente. Compara cantidades solo entre productos con la misma unidad de medida." />
+          <CommercialBarChart items={report.charts || []} metric="cantidad" title="Top 10 · referencias por cantidad neta" description="Movimientos netos del período actual, incluidas devoluciones de signo negativo. Cada barra identifica una referencia y su mercado o cliente. Compara cantidades solo entre productos con la misma unidad de medida." />
         </div>}
         {!isProductType(type) && <div className="mt-4"><CommercialBarChart items={report.charts || []} mode='ranking' title={chartHelp?.mainTitle} description={chartHelp?.main} example={chartHelp?.example} metric='importe'/></div>}
         <div className="mt-4 overflow-x-auto"><table className="min-w-full text-left text-sm">
@@ -450,23 +555,55 @@ export default function InformesComercialesPage({ embedded = false }) {
               No hay resultados con estos filtros.</td></tr>}</tbody>
         </table></div>
         {report.rows.length > 20 && <p className="mt-2 text-xs text-slate-600">Se muestran 20 resultados. El Excel contiene todo el detalle autorizado.</p>}
-        {new Set((report.representativeRows || []).map(r => r.representante)).size > 1 && <details className="mt-6 rounded-2xl border border-slate-200 p-4">
+        {(isProductType(type) ? new Set((report.representativeRows || []).map(r => r.representante)).size > 1
+          : (report.representativeRows || []).length > 0) && <details className="mt-6 rounded-2xl border border-slate-200 p-4">
           <summary className="cursor-pointer text-sm font-semibold text-slate-900">Ver detalle del equipo de representantes</summary>
-          <p className="mb-3 mt-1 text-xs text-slate-600">Identifica la cartera propia y las ventas de los subrepresentantes. El total general no cuenta estos datos dos veces.</p>
+          <p className="mb-3 mt-1 text-xs text-slate-600">Identifica la cartera propia y las ventas de los subrepresentantes. Los clientes con facturas pertenecen a la cartera actual del vendedor y tienen al menos un documento autorizado en el período. El último indicador identifica a quienes no tienen documentos en ninguno de los dos períodos. Un abono o una factura de importe cero cuentan como actividad. El total general no cuenta las ventas dos veces.</p>
           <div className="overflow-x-auto"><table className="min-w-full text-left text-sm">
             <thead><tr className="border-b bg-slate-50 text-xs uppercase text-slate-600">
               <th className="p-2">Nombre del representante</th><th className="p-2">Vinculación</th><th className="p-2">{isProductType(type) ? 'Artículo · País / Cliente' : 'Territorio'}</th>
-              <th className="p-2 text-right">{isProductType(type) ? 'Cantidad actual' : 'Facturación'}</th><th className="p-2 text-right">Variación (%)</th>
+              {!isProductType(type) && <><th className="p-2 text-right">Cartera</th>
+                <th className="p-2 text-right">Con facturas {from.slice(0,4)}</th>
+                <th className="p-2 text-right">Con facturas {Number(from.slice(0,4))-1}</th>
+                <th className="p-2 text-right">Sin facturas ambos</th></>}
+              <th className="p-2 text-right">{isProductType(type) ? 'Cantidad actual' : `Facturación ${from.slice(0,4)}`}</th>
+              {!isProductType(type) && <th className="p-2 text-right">Facturación {Number(from.slice(0,4))-1}</th>}
+              <th className="p-2 text-right">Variación (%)</th>
             </tr></thead>
             <tbody>{report.representativeRows.map((r,i) => <tr key={`${r.representante}-${r.pais}-${r.provincia}-${r.articulo || ''}-${i}`} className="border-b border-slate-100">
               <td className="p-2 font-medium">{r.representanteNombre || (r.representante ? `Sin nombre registrado (código ${r.representante})` : 'Sin asignar')}</td><td className="p-2 text-xs">{r.origenCartera}</td>
               <td className="p-2">{isProductType(type) ? `${r.marcaNombre} · ${r.descripcion} · ${r.etiqueta}` : r.etiqueta}</td>
+              {!isProductType(type) && <><td className="p-2 text-right tabular-nums">{r.clientesCartera}</td>
+                {[[r.clientesConActual,'actual',`en ${from.slice(0,4)}`,true],[r.clientesConAnterior,'anterior',`en ${Number(from.slice(0,4))-1}`,true],[r.clientesSinAmbos,'ambos','en ambos períodos',false]].map(([count,period,label,hasInvoices]) =>
+                  <td className="p-2 text-right tabular-nums" key={period}>
+                    <button type="button" disabled={!count || busy || !(type === 'provincias' ? r.provincia : r.pais)}
+                      className="rounded-lg px-2 py-1 font-semibold text-teal-800 underline-offset-2 enabled:hover:underline enabled:focus-visible:outline-2 enabled:focus-visible:outline-teal-800 disabled:text-slate-600"
+                      title={count ? `Ver ${count} clientes ${hasInvoices ? 'con' : 'sin'} facturas ${label} de ${r.etiqueta}` : 'No hay clientes en esta categoría'}
+                      aria-label={`Ver ${count} clientes ${hasInvoices ? 'con' : 'sin'} facturas ${label} de ${r.etiqueta}`}
+                      onClick={() => openPortfolioClients(r,period)}>{count ?? 0}</button>
+                  </td>)}</>}
               <td className="p-2 text-right tabular-nums">{isProductType(type) ? quantity(r.unidades) : money(r.actual)}</td>
+              {!isProductType(type) && <td className="p-2 text-right tabular-nums">{money(r.anterior)}</td>}
               <td className="p-2 text-right tabular-nums">{pct(isProductType(type) ? r.unidadesVariacion : summary.totalesParciales ? null : r.variacion)}</td>
             </tr>)}</tbody>
           </table></div>
           {report.representativeTotalRows > report.representativeRows.length && <p className="mt-2 text-xs text-slate-500">Vista previa de {report.representativeRows.length} de {report.representativeTotalRows} agrupaciones. El Excel incluye todas las autorizadas.</p>}
         </details>}
+        {(type === 'paises' || type === 'provincias') && <CommercialRepresentativeEvolution
+          items={report.representativeMonthly || []} from={from} to={to} partial={summary.totalesParciales}
+          scopeLabel={type === 'provincias' ? (provincia ? `Provincia ${provincia}` : 'Provincias españolas')
+            : pais ? `País ${paises.find(row => row.codigo === pais)?.nombre || pais}` : 'Todos los países autorizados'} />}
+        {activityDetail && countryClientView && <section className="mt-5 rounded-2xl border border-teal-200 bg-teal-50/40 p-4" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-semibold text-slate-900">{activityDetail.period === 'ambos' ? 'Clientes sin facturas en ambos períodos' : 'Clientes con facturas'} · {activityDetail.territory}</h3>
+            <button className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" type="button" onClick={() => setActivityDetail(null)}>Cerrar detalle</button>
+          </div>
+          <p className="mt-1 text-xs text-slate-600">{activityDetail.period === 'actual' ? from.slice(0,4) : activityDetail.period === 'anterior' ? String(Number(from.slice(0,4))-1) : 'Ambos períodos'} · Cartera del representante seleccionado. Una factura de importe cero o un abono cuenta como actividad.</p>
+          {visibleActivityClients.length ? <div className="mt-3 max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full min-w-[340px] text-sm"><thead><tr className="bg-slate-50 text-left text-xs text-slate-600"><th className="p-2">Código</th><th className="p-2">Cliente</th></tr></thead>
+              <tbody>{visibleActivityClients.map(item => <tr className="border-t border-slate-100" key={`${item.representante}-${item.codigo}`}><td className="p-2 tabular-nums">{item.codigo}</td><td className="p-2">{item.cliente}</td></tr>)}</tbody></table>
+          </div> : <p className="mt-2 text-sm text-slate-600">No hay clientes de esa categoría en el territorio seleccionado.</p>}
+        </section>}
         <p className="mt-3 text-xs text-slate-500">{isProductType(type)
           ? 'Los artículos se agrupan por la marca que tienen asignada en el catálogo del ERP. Las cantidades proceden de las ventas facturadas, excluidos los portes. No se suman cantidades de artículos que utilizan unidades distintas.'
           : countryClientView ? 'Este territorio incluye la cartera actual y las facturas de representantes autorizados, también de clientes dados de baja. El gráfico mensual suma exactamente esas facturas.'

@@ -5,22 +5,26 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
 
+// Pruebas aisladas del flujo original vigente de Compras. Sin BD ni Excel real.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const controllerText = await readFile(path.join(root, 'server/controllers/intrastat.js'), 'utf8');
 const modelText = await readFile(path.join(root, 'server/models/Postgres/intrastat.js'), 'utf8');
-const helpersText = await readFile(path.join(root, 'server/utils/intrastatComprasDiagnostico.js'), 'utf8');
-const helpers = await import('data:text/javascript;base64,' + Buffer.from(helpersText).toString('base64'));
+const domainText = await readFile(path.join(root, 'server/utils/intrastatDomain.js'), 'utf8');
+const domain = await import('data:text/javascript;base64,' + Buffer.from(domainText).toString('base64'));
 const modelRangoStart = modelText.indexOf('    static getRangoMesIntrastat(');
 const modelRangoEnd = modelText.indexOf('    static async getFacturasVentaFueraDeMes(', modelRangoStart);
 const range = vm.runInNewContext(`(class Rango { ${modelText.slice(modelRangoStart, modelRangoEnd)} })`);
 
-function execute({ audit, faltantes = [], input = [{ FACTURA: 'A-999', 'IMPORTE FACTURADO': '8' }], fuera = [] }) {
+function execute({
+    faltantes = [], input = [{ FACTURA: 'A-999', 'IMPORTE FACTURADO': '8' }],
+    fuera = [], ivaNoPermitido = [], mesIntrastat = '2026-10',
+} = {}) {
     const calls = [];
     const IntrastatModel = {
         getRangoMesIntrastat: range.getRangoMesIntrastat.bind(range),
         async getFacturasCompraFueraDeMes() { return fuera; },
-        async getResumenComprasPorFechaContable() { return audit; },
         async getLineasComprasIntrastatFaltantesPorMes(args) { calls.push(args); return faltantes; },
+        async getFacturasCompraConIvaNoPermitidoByList() { return ivaNoPermitido; },
         async getFacturasCompraByList() { return {}; },
         async getProveedoresByFacturas() { return {}; },
         async getKmByProveedores() { return {}; },
@@ -41,12 +45,8 @@ function execute({ audit, faltantes = [], input = [{ FACTURA: 'A-999', 'IMPORTE 
     const classDefinition = controllerText.slice(controllerText.indexOf('export class IntrastatController'))
         .replace(/^export class /, 'class ');
     const Controller = vm.runInNewContext(`(function () { ${classDefinition}; return IntrastatController; })()`, {
-        XLSX,
-        IntrastatModel,
-        ...helpers,
-        console: { error() {}, warn() {}, log() {} },
-        Buffer,
-        Date,
+        XLSX, IntrastatModel, ...domain,
+        console: { error() {}, warn() {}, log() {} }, Buffer, Date,
     });
     const instance = new Controller();
     instance.applyComprasSheetStyle = () => {};
@@ -57,33 +57,37 @@ function execute({ audit, faltantes = [], input = [{ FACTURA: 'A-999', 'IMPORTE 
     let result;
     let statusCode = 200;
     const res = { json(value) { result = value; return this; }, status(status) { statusCode = status; return this; } };
-    return instance.generarCompras({ body: { mesIntrastat: '2026-10' } }, res, input)
+    return instance.generarCompras({ body: { mesIntrastat } }, res, input)
         .then(() => ({ result, statusCode, calls }));
 }
 
-test('recupera una factura de agosto contabilizada en octubre con IVA 16 y señala la exclusión del Excel fuera de mes', async () => {
+test('recupera las líneas de compra ausentes respetando el filtrado de facturas fuera de mes', async () => {
     const { result, statusCode, calls } = await execute({
-        audit: [{ codserfaccompra: 'A', nfaccompra: '321', fecha_contable: '2026-10-10', fecha_documento: '2026-08-28', albaranes: 1, lineas: 1, lineas_aptas: 1, codigos_iva: '16' }],
-        fuera: [{ codserfaccompra: 'A', nfaccompra: '999', fecha_factura: '2026-09-20', motivo: 'Fecha contable fuera del mes seleccionado.' }],
-        faltantes: [{ codserfaccompra: 'A', nfaccompra: '321', importe_facturado: '150', codprodu: 'P001', codpais_proveedor: 'FR', codiva: '16' }],
+        fuera: [{ codserfaccompra: 'A', nfaccompra: '999', fecha_factura: '2026-09-20' }],
+        faltantes: [{ codserfaccompra: 'A', nfaccompra: '321', importe_facturado: '150', codprodu: 'P001', codpais_proveedor: 'FR', codiva: '04' }],
     });
     assert.equal(statusCode, 200, JSON.stringify(result));
-    assert.equal(result.fechaSeleccion, 'fecconta');
-    assert.equal(result.facturasRecuperadas, 1);
     assert.ok(result.fileBase64);
-    assert.equal(result.facturasExcluidas.length, 1);
-    assert.equal(result.facturasExcluidas[0].factura, 'A-999');
-    assert.equal(calls.find(c => c.facturasPermitidas)?.facturasPermitidas[0], 'A-321');
-    assert.ok(calls.find(c => c.rows)?.rows?.some(r => r.FACTURA === 'A-321'));
+    assert.deepEqual(Array.from(calls.find(c => c.facturasExistentes)?.facturasExistentes || []), []);
+    const rows = calls.find(c => c.rows)?.rows;
+    assert.ok(rows.some(row => row.FACTURA === 'A-321'));
+    assert.ok(rows.every(row => row.FACTURA !== 'A-999'));
 });
 
-test('IVA no permitido se excluye del Excel y muestra el motivo', async () => {
+test('excluye las facturas con IVA no permitido sin incluirlas en el Excel', async () => {
     const { result, statusCode, calls } = await execute({
         input: [{ FACTURA: 'A-555', 'IMPORTE FACTURADO': 100 }],
-        audit: [{ codserfaccompra: 'A', nfaccompra: '555', fecha_contable: '2026-10-10', albaranes: 1, lineas: 2, lineas_iva_no_permitido: 1, lineas_aptas: 1, codigos_iva: '04, 21' }],
+        ivaNoPermitido: [{ codserfaccompra: 'A', nfaccompra: '555' }],
     });
     assert.equal(statusCode, 200, JSON.stringify(result));
-    assert.equal(result.facturasExcluidas.length, 1);
-    assert.match(result.facturasExcluidas[0].motivo, /21/);
     assert.equal(calls.find(c => c.rows)?.rows?.length, 0);
+});
+
+test('con factura permitida y sin mes conserva las filas originales', async () => {
+    const { result, statusCode, calls } = await execute({
+        mesIntrastat: '', input: [{ FACTURA: 'A-123', 'IMPORTE FACTURADO': 20 }],
+    });
+    assert.equal(statusCode, 200, JSON.stringify(result));
+    assert.deepEqual(calls.filter(c => c.facturasExistentes), []);
+    assert.ok(calls.find(c => c.rows)?.rows?.some(row => row.FACTURA === 'A-123'));
 });

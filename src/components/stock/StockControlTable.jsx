@@ -1,3 +1,4 @@
+import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import { getActiveLocale } from '../../i18n/locale.js';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
 import React from 'react';
@@ -191,14 +192,14 @@ function StockControlTable({
             </div>
 
             <section className="cjm-table-shell hidden lg:block">
-                <div className="cjm-table-scroller">
+                <LocalizedElement><div className="cjm-table-scroller cjm-keyboard-scroll" tabIndex={0} role="region" aria-label="Control de stock">
                     <table className="cjm-table min-w-[1480px]">
                         <thead>
                             <tr>
-                                <th className="sticky left-0 z-20 min-w-[300px] bg-slate-50 text-left"><TranslatedText>Producto</TranslatedText></th>
-                                <th className="min-w-[190px] text-left"><TranslatedText>Proveedor</TranslatedText></th>
-                                <th className="text-right"><TranslatedText>Stock</TranslatedText></th>
-                                <th
+                                <th scope="col" className="sticky left-0 z-20 min-w-[300px] bg-slate-50 text-left"><TranslatedText>Producto</TranslatedText></th>
+                                <th scope="col" className="min-w-[190px] text-left"><TranslatedText>Proveedor</TranslatedText></th>
+                                <th scope="col" className="text-right"><TranslatedText>Stock</TranslatedText></th>
+                                <th scope="col"
                                     className="text-right"
                                     aria-sort={sortBy === 'pendingServeDesc' ? 'descending' : sortBy === 'pendingServeAsc' ? 'ascending' : 'none'}
                                 >
@@ -219,13 +220,13 @@ function StockControlTable({
                                                 : <ArrowDownUp size={14} className="text-slate-400" aria-hidden="true" />}
                                     </button>
                                 </th>
-                                <th className="text-right"><TranslatedText>Pend. recibir</TranslatedText></th>
-                                <th className="text-right"><TranslatedText>Posición prevista</TranslatedText></th>
-                                <th className="text-right"><TranslatedText>Consumo/mes</TranslatedText></th>
-                                <th className="text-center"><TranslatedText>Cobertura</TranslatedText></th>
-                                <th className="text-center"><TranslatedText>Sugerencia</TranslatedText></th>
-                                <th className="text-center"><TranslatedText>Compra</TranslatedText></th>
-                                <th className="text-center"><TranslatedText>Detalle</TranslatedText></th>
+                                <th scope="col" className="text-right"><TranslatedText>Pend. recibir</TranslatedText></th>
+                                <th scope="col" className="text-right"><TranslatedText>Posición prevista</TranslatedText></th>
+                                <th scope="col" className="text-right"><TranslatedText>Consumo/mes</TranslatedText></th>
+                                <th scope="col" className="text-center"><TranslatedText>Cobertura</TranslatedText></th>
+                                <th scope="col" className="text-center"><TranslatedText>Sugerencia</TranslatedText></th>
+                                <th scope="col" className="text-center"><TranslatedText>Compra</TranslatedText></th>
+                                <th scope="col" className="text-center"><TranslatedText>Detalle</TranslatedText></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -316,7 +317,7 @@ function StockControlTable({
                             })}
                         </tbody>
                     </table>
-                </div>
+                </div></LocalizedElement>
             </section>
         </>
     );

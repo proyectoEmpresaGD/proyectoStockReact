@@ -1,196 +1,58 @@
+import {
+    normalize,
+    getColumnKey,
+    getVentasOutputHeaders,
+    parseExcelNumber,
+    getVentasZebraFillColor,
+    normalizeFacturaForSort,
+    splitFacturaForSort,
+    sortRowsByFactura,
+    parseFactura,
+    isFacturaAbonoVentas,
+    repartirImporteEntreLineas,
+    getComprasOutputHeaders,
+    parseFacturaCompra,
+    normalizeFacturaKey,
+    sanitizeRowsForExcel
+} from '../utils/intrastatDomain.js';
 import XLSX from 'xlsx-js-style';
 import { IntrastatModel } from '../models/Postgres/intrastat.js';
 import { validateIntrastatFile } from '../../shared/intrastatFileValidation.js';
 import { readIntrastatCsv } from '../utils/intrastatCsv.js';
+import { parseIntrastatRowsIsolated } from '../utils/intrastatParseIsolated.mjs';
 
 export class IntrastatController {
 
     normalize(value) {
-        if (!value) return '';
-        return String(value).trim();
+        return normalize(value);
     }
 
     getColumnKey(rows, target) {
-        return Object.keys(rows[0]).find(k =>
-            k.trim().toUpperCase() === target.toUpperCase()
-        );
+        return getColumnKey(rows, target);
     }
+
     getVentasOutputHeaders() {
-        return [
-            'ESTADO MIEMBRO DE PROCEDENCIA/DESTINO (A2)',
-            'CONDICIONES DE ENTREGA',
-            'DESCRIPCION_MERCANCIA',
-            'CODIGO DE LAS MERCANCÍAS ',
-            'UNIDADES SUPLEMENTARIAS',
-            'MODALIDAD DE TRANSPORTE (N1)',
-            'PAIS DE ORIGEN (A2)',
-            'MASA NETA EN KG',
-            'IMPORTE FACTURADO',
-            'NIF VIES',
-            'FACTURA',
-            'IMPORTE FACTURA',
-            'PORTES',
-            'KM_ESPANA',
-            'KM_FRONTERA',
-            'FACTURA ABONO',
-            'AJUSTE_REDONDEO',
-            'AGREGADA_POR_FACTURA_MES',
-            'ERROR_FACTURA',
-        ];
+        return getVentasOutputHeaders();
     }
 
     parseExcelNumber(value) {
-        if (
-            value === null ||
-            value === undefined ||
-            value === ''
-        ) {
-            return '';
-        }
-
-        if (
-            typeof value === 'number'
-        ) {
-            return Number.isFinite(value)
-                ? value
-                : '';
-        }
-
-        let normalizedValue =
-            String(value)
-                .trim()
-                .replace(/\s+/g, '');
-
-        if (!normalizedValue) {
-            return '';
-        }
-
-        const hasComma =
-            normalizedValue.includes(',');
-
-        const hasPoint =
-            normalizedValue.includes('.');
-
-        if (
-            hasComma &&
-            hasPoint
-        ) {
-            const lastCommaIndex =
-                normalizedValue.lastIndexOf(',');
-
-            const lastPointIndex =
-                normalizedValue.lastIndexOf('.');
-
-            if (
-                lastCommaIndex >
-                lastPointIndex
-            ) {
-                normalizedValue =
-                    normalizedValue
-                        .replace(/\./g, '')
-                        .replace(',', '.');
-            } else {
-                normalizedValue =
-                    normalizedValue
-                        .replace(/,/g, '');
-            }
-        } else if (hasComma) {
-            normalizedValue =
-                normalizedValue
-                    .replace(',', '.');
-        }
-
-        const numberValue =
-            parseFloat(
-                normalizedValue
-            );
-
-        return Number.isFinite(
-            numberValue
-        )
-            ? numberValue
-            : '';
+        return parseExcelNumber(value);
     }
 
     getVentasZebraFillColor() {
-        return 'D6D6D6';
+        return getVentasZebraFillColor();
     }
 
     normalizeFacturaForSort(factura) {
-        return String(factura || '')
-            .trim()
-            .toUpperCase()
-            .replace(/\s+/g, '');
+        return normalizeFacturaForSort(factura);
     }
 
     splitFacturaForSort(factura) {
-        const normalizedFactura =
-            this.normalizeFacturaForSort(factura);
-
-        const match =
-            normalizedFactura.match(
-                /^([A-ZÀ-ÿ-]*?)(\d+)$/
-            );
-
-        if (!match) {
-            return {
-                serie: normalizedFactura,
-                numero: 0,
-                raw: normalizedFactura,
-            };
-        }
-
-        return {
-            serie: match[1],
-            numero: Number(match[2]),
-            raw: normalizedFactura,
-        };
+        return splitFacturaForSort(factura, (value) => this.normalizeFacturaForSort(value));
     }
 
     sortRowsByFactura(rows) {
-        return [...rows].sort((a, b) => {
-            const facturaA =
-                this.splitFacturaForSort(
-                    a.FACTURA
-                );
-
-            const facturaB =
-                this.splitFacturaForSort(
-                    b.FACTURA
-                );
-
-            const serieCompare =
-                facturaA.serie.localeCompare(
-                    facturaB.serie,
-                    'es',
-                    {
-                        sensitivity: 'base',
-                    }
-                );
-
-            if (serieCompare !== 0) {
-                return serieCompare;
-            }
-
-            if (
-                facturaA.numero !==
-                facturaB.numero
-            ) {
-                return (
-                    facturaA.numero -
-                    facturaB.numero
-                );
-            }
-
-            return facturaA.raw.localeCompare(
-                facturaB.raw,
-                'es',
-                {
-                    sensitivity: 'base',
-                    numeric: true,
-                }
-            );
-        });
+        return sortRowsByFactura(rows, (value) => this.splitFacturaForSort(value));
     }
 
     applyVentasReferenceExcelStyle(
@@ -701,40 +563,11 @@ export class IntrastatController {
     }
 
     parseFactura(factura) {
-        if (!factura) {
-            return null;
-        }
-
-        const [
-            serie,
-            numero,
-        ] =
-            String(factura)
-                .split('-');
-
-        return {
-            codserfacventa:
-                serie?.trim(),
-
-            nfacventa:
-                numero?.trim(),
-        };
+        return parseFactura(factura);
     }
 
     isFacturaAbonoVentas(factura) {
-        const normalized =
-            String(
-                factura || ''
-            )
-                .trim()
-                .toUpperCase()
-                .replace(
-                    /\s+/g,
-                    ''
-                );
-
-        return /^[A-ZÀ-Ÿ]{2}/
-            .test(normalized);
+        return isFacturaAbonoVentas(factura);
     }
 
     setImporteAbonoVentas(rows) {
@@ -776,107 +609,15 @@ export class IntrastatController {
     }
 
     repartirImporteEntreLineas(importeTotal, numeroLineas) {
-        if (
-            !Number.isInteger(numeroLineas) ||
-            numeroLineas <= 0
-        ) {
-            return [];
-        }
-
-        const importeEnCentimos =
-            Math.round(Number(importeTotal || 0) * 100);
-
-        const signo =
-            importeEnCentimos < 0
-                ? -1
-                : 1;
-
-        const centimosAbsolutos =
-            Math.abs(importeEnCentimos);
-
-        const centimosPorLinea =
-            Math.floor(
-                centimosAbsolutos / numeroLineas
-            );
-
-        let centimosRestantes =
-            centimosAbsolutos % numeroLineas;
-
-        return Array.from(
-            { length: numeroLineas },
-            () => {
-                let centimosLinea =
-                    centimosPorLinea;
-
-                if (centimosRestantes > 0) {
-                    centimosLinea += 1;
-                    centimosRestantes -= 1;
-                }
-
-                return Number(
-                    (
-                        signo *
-                        centimosLinea /
-                        100
-                    ).toFixed(2)
-                );
-            }
-        );
+        return repartirImporteEntreLineas(importeTotal, numeroLineas);
     }
 
     getComprasOutputHeaders() {
-        return [
-            'ESTADO MIEMBRO DE PROCEDENCIA/DESTINO (A2)',
-            'INCOTERMS',
-            'DESCRIPCION_MERCANCIA',
-            'CODIGO DE LAS MERCANCÍAS ',
-            'MODO DE TRANSPORTE',
-            'PAIS DE ORIGEN (A2)',
-            'MASA NETA EN KG',
-            'PESO MEDIO EN FRA (KG)',
-            'UNIDADES SUPLEMENTARIAS',
-            'IMPORTE FACTURADO',
-            'FACTURA',
-            'FACTURA ABONO',
-            'PORTES',
-            'IMPORTE FACTURA',
-            'KM_ESPANA',
-            'KM_FRONTERA',
-            'IMP. FAC. ABONO',
-            'AJUSTE_REDONDEO',
-            'AJUSTE_EXTRA',
-            'ERROR_PRODUCTO',
-            'AGREGADA_POR_FACTURA_MES',
-            'ERROR_FACTURA',
-        ];
+        return getComprasOutputHeaders();
     }
 
     sanitizeRowsForExcel(rows) {
-        return rows.map(row => {
-            const cleanRow = {};
-
-            for (const [key, value] of Object.entries(row)) {
-                if (
-                    typeof value === 'number' &&
-                    !Number.isFinite(value)
-                ) {
-                    cleanRow[key] = '';
-                    continue;
-                }
-
-                if (
-                    typeof value === 'string' &&
-                    value.trim().toUpperCase() === 'NAN'
-                ) {
-                    cleanRow[key] = '';
-                    continue;
-                }
-
-                cleanRow[key] = value;
-            }
-
-            return cleanRow;
-        });
+        return sanitizeRowsForExcel(rows);
     }
 
     formatComprasOutputRows(rows) {
@@ -1255,49 +996,14 @@ export class IntrastatController {
 
 
     parseFacturaCompra(facturaRaw) {
-        if (!facturaRaw) return null;
-
-        const factura =
-            String(facturaRaw)
-                .trim()
-                .toUpperCase();
-
-        if (factura.includes('-')) {
-            const [serie, numero] =
-                factura.split('-');
-
-            return {
-                codserfaccompra:
-                    serie.trim(),
-
-                nfaccompra:
-                    numero.trim(),
-            };
-        }
-
-        return {
-            codserfaccompra: null,
-            nfaccompra: factura
-        };
+        return parseFacturaCompra(facturaRaw);
     }
-
 
     normalizeFacturaKey({
         serie,
         numero
     }) {
-        if (
-            serie === undefined ||
-            serie === null ||
-            numero === undefined ||
-            numero === null
-        ) {
-            return '';
-        }
-
-        return `${serie}-${numero}`
-            .replace(/\s+/g, '')
-            .toUpperCase();
+        return normalizeFacturaKey({ serie, numero });
     }
 
     async filtrarFacturasFueraDeMes({
@@ -1455,19 +1161,31 @@ export class IntrastatController {
                 // celda como texto: no se alteran referencias, fechas ni decimales.
                 // Los Excel existentes conservan exactamente su lectura anterior.
                 const isCsv = /\.csv$/i.test(req.file.originalname || '');
-                const sheet = isCsv
-                    ? XLSX.utils.aoa_to_sheet(readIntrastatCsv(req.file.buffer))
-                    : (() => {
-                        const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-                        return workbook.Sheets?.[workbook.SheetNames?.[0]];
-                    })();
-                if (!sheet) {
-                    return res.status(400).json({
-                        error: 'No se encontró ninguna hoja de cálculo en el archivo.',
-                        code: 'INTRASTAT_SIN_HOJAS',
-                    });
+                if (process.env.INTRASTAT_PARSER_MODE === 'isolated') {
+                    const result = await parseIntrastatRowsIsolated(req.file.buffer, isCsv);
+                    if (!result.hasSheet) {
+                        return res.status(400).json({
+                            error: 'No se encontró ninguna hoja de cálculo en el archivo.',
+                            code: 'INTRASTAT_SIN_HOJAS',
+                        });
+                    }
+                    rows = result.rows;
+                } else {
+                    // Compatible implementation; retained as the default until staging parity is demonstrated.
+                    const sheet = isCsv
+                        ? XLSX.utils.aoa_to_sheet(readIntrastatCsv(req.file.buffer))
+                        : (() => {
+                            const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
+                            return workbook.Sheets?.[workbook.SheetNames?.[0]];
+                        })();
+                    if (!sheet) {
+                        return res.status(400).json({
+                            error: 'No se encontró ninguna hoja de cálculo en el archivo.',
+                            code: 'INTRASTAT_SIN_HOJAS',
+                        });
+                    }
+                    rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
                 }
-                rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
             } catch (error) {
                 console.warn('Intrastat: archivo de entrada no interpretable:', error?.message);
                 return res.status(400).json({

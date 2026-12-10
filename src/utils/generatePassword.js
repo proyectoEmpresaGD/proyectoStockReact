@@ -1,26 +1,23 @@
 const DEFAULT_PASSWORD_LENGTH = 12;
 
+// Rejection sampling avoids modulo bias, including in the Fisher–Yates shuffle.
+function randomIndex(max) {
+    const sample = new Uint32Array(1);
+    const limit = 2 ** 32 - (2 ** 32 % max);
+    do { globalThis.crypto.getRandomValues(sample); } while (sample[0] >= limit);
+    return sample[0] % max;
+}
+
 export const generatePassword = (passwordLength = DEFAULT_PASSWORD_LENGTH) => {
-    const uppercase = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const lowercase = 'abcdefghijkmnopqrstuvwxyz';
-    const numbers = '23456789';
-    const symbols = '@#$%&*-_';
-    const allCharacters = `${uppercase}${lowercase}${numbers}${symbols}`;
-
-    const requiredCharacters = [
-        uppercase[Math.floor(Math.random() * uppercase.length)],
-        lowercase[Math.floor(Math.random() * lowercase.length)],
-        numbers[Math.floor(Math.random() * numbers.length)],
-        symbols[Math.floor(Math.random() * symbols.length)],
-    ];
-
-    const remainingLength = Math.max(passwordLength, requiredCharacters.length) - requiredCharacters.length;
-
-    const remainingCharacters = Array.from({ length: remainingLength }, () =>
-        allCharacters[Math.floor(Math.random() * allCharacters.length)]
-    );
-
-    return [...requiredCharacters, ...remainingCharacters]
-        .sort(() => Math.random() - 0.5)
-        .join('');
+    if (!Number.isSafeInteger(passwordLength) || passwordLength < 0 || passwordLength > 4096) throw new RangeError('Invalid password length');
+    const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '@#$%&*-_'];
+    const all = groups.join('');
+    const chars = groups.map(group => group[randomIndex(group.length)]);
+    const length = Math.max(passwordLength, chars.length);
+    while (chars.length < length) chars.push(all[randomIndex(all.length)]);
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = randomIndex(i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
 };

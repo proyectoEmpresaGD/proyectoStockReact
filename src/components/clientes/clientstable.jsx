@@ -28,6 +28,7 @@ export default function ClientTable({
     getClientColor,
     setClients,
     onOpenPendingOrders,
+    onClearFilters,
 }) {
     const { user } = useAuthContext();
     const [viewMode, setViewMode] = useState('auto');
@@ -65,6 +66,7 @@ export default function ClientTable({
             <LocalizedElement><EmptyState
                 title="No se han encontrado clientes"
                 description="Revisa la búsqueda o elimina alguno de los filtros aplicados."
+                action={onClearFilters && <button type="button" className="cjm-secondary-button" onClick={onClearFilters}><TranslatedText>Limpiar filtros</TranslatedText></button>}
             /></LocalizedElement>
         );
     }
@@ -96,19 +98,19 @@ export default function ClientTable({
             </div>
 
             <div className={`${tableVisibility} cjm-table-shell`}>
-                <div className="cjm-table-scroller lg:max-h-[68vh] lg:overflow-y-auto">
+                <LocalizedElement><div className="cjm-table-scroller lg:max-h-[68vh] lg:overflow-y-auto cjm-keyboard-scroll" tabIndex={0} role="region" aria-label="Listado de clientes">
                     <table className="cjm-table min-w-[960px]">
                         <thead className="sticky top-0 z-10">
                             <tr>
-                                <th><TranslatedText>Estado</TranslatedText></th>
-                                <th><TranslatedText>Código</TranslatedText></th>
-                                <th><TranslatedText>Nombre</TranslatedText></th>
-                                <th><TranslatedText>Localidad</TranslatedText></th>
-                                <th><TranslatedText>Última visita</TranslatedText></th>
-                                <th className="text-right"><TranslatedText>Importe de pedidos</TranslatedText></th>
-                                <th className="text-center"><TranslatedText>Ficha</TranslatedText></th>
-                                {canViewPendingOrders && <th className="text-center"><TranslatedText>Pedidos pendientes</TranslatedText></th>}
-                                {canManageVisits && <th className="text-center"><TranslatedText>Visitas</TranslatedText></th>}
+                                <th scope="col"><TranslatedText>Estado</TranslatedText></th>
+                                <th scope="col"><TranslatedText>Código</TranslatedText></th>
+                                <th scope="col"><TranslatedText>Nombre</TranslatedText></th>
+                                <th scope="col"><TranslatedText>Localidad</TranslatedText></th>
+                                <th scope="col"><TranslatedText>Última visita</TranslatedText></th>
+                                <th scope="col" className="text-right"><TranslatedText>Importe de pedidos</TranslatedText></th>
+                                <th scope="col" className="text-center"><TranslatedText>Ficha</TranslatedText></th>
+                                {canViewPendingOrders && <th scope="col" className="text-center"><TranslatedText>Pedidos pendientes</TranslatedText></th>}
+                                {canManageVisits && <th scope="col" className="text-center"><TranslatedText>Visitas</TranslatedText></th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -181,7 +183,7 @@ export default function ClientTable({
                             })}
                         </tbody>
                     </table>
-                </div>
+                </div></LocalizedElement>
                 <p className="cjm-mobile-scroll-hint border-t border-[var(--cjm-border)] px-4 py-2 md:hidden">
                     <TranslatedText>Desliza horizontalmente para ver todas las columnas.</TranslatedText>
                 </p>

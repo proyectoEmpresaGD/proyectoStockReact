@@ -1,0 +1,136 @@
+/* APP STOCK / Fase 5 III: Jornada, Agenda y Ferias.
+   Diseño aprobado: A editorial y B en actividades de alta densidad.
+   Capa visual aislada, sin modificar formularios, endpoints, autorizaciones,
+   estados de avisos ni formatos imprimibles. */
+
+/* Jornada: superficies neutras compartidas, sin reescribir colores de alerta. */
+.cjm-design-2026 .cjm-phase5c-jornada { min-width: 0; }
+.cjm-design-2026 .cjm-phase5c-jornada .bg-white { background-color: var(--cjm-surface); }
+.cjm-design-2026 .cjm-phase5c-jornada .bg-slate-50 { background-color: var(--cjm-surface-muted); }
+.cjm-design-2026 .cjm-phase5c-jornada .bg-slate-100 { background-color: var(--cjm-primary-soft); }
+/* Modalidad activa e información de trabajo: nunca texto claro sobre celeste fijo en modo oscuro. */
+.cjm-design-2026 .cjm-phase5c-jornada :is(.bg-sky-50, .bg-sky-100) { background-color: var(--cjm-primary-soft); }
+.cjm-design-2026 .cjm-phase5c-jornada :is(.text-sky-900, .text-sky-700) { color: var(--cjm-primary-deep); }
+.cjm-design-2026 .cjm-phase5c-jornada .border-sky-400 { border-color: var(--cjm-primary); }
+.cjm-design-2026 .cjm-phase5c-jornada :is(.border-slate-100, .border-slate-200) { border-color: var(--cjm-border); }
+.cjm-design-2026 .cjm-phase5c-jornada :is(.text-slate-900, .text-slate-800, .text-slate-700) { color: var(--cjm-text); }
+.cjm-design-2026 .cjm-phase5c-jornada :is(.text-slate-600, .text-slate-500) { color: var(--cjm-muted); }
+.cjm-design-2026 .cjm-phase5c-jornada section.rounded-3xl {
+  border-radius: 18px;
+  box-shadow: var(--cjm-shadow);
+}
+.cjm-design-2026 .cjm-phase5c-jornada [aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--cjm-primary);
+}
+.cjm-design-2026 .cjm-phase5c-jornada :is(button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 .cjm-phase5c-jornada :is(button, select, input[type='date']) { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5c-jornada :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--cjm-text);
+  background-color: var(--cjm-surface);
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5c-jornada :is(time, .font-mono) { font-variant-numeric: tabular-nums; }
+
+/* Agenda: base existente preservada; estados de navegación más evidentes. */
+.cjm-design-2026 .cjm-phase5c-agenda { min-width: 0; }
+.cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs { border-radius: 18px; }
+.cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs button {
+  min-height: 52px;
+  border-radius: 12px;
+}
+.cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs button[aria-current='page'] {
+  border-color: var(--cjm-primary-border);
+  box-shadow: inset 0 0 0 1px var(--cjm-primary-border);
+}
+.cjm-design-2026 .cjm-phase5c-agenda :is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 .cjm-phase5c-agenda :is(.agenda2-inner-tabs button, .agenda2-client-filter-tabs button, .agenda2-fab-menu button) {
+  min-height: 44px;
+}
+.cjm-design-2026 .cjm-phase5c-agenda .agenda2-mobile-fab > button { min-width: 56px; min-height: 56px; }
+.cjm-design-2026 .cjm-phase5c-agenda :is(input, select, textarea) { max-width: 100%; }
+
+/* Ferias: mantener azul para acciones, verde para confirmación y ámbar para avisos.
+   Solo transformar superficies y texto neutros; los bloques de estado siguen
+   diferenciándose por su color semántico original. */
+.cjm-design-2026 .cjm-phase5c-ferias { min-width: 0; color: var(--cjm-text); }
+.cjm-design-2026 .cjm-phase5c-ferias .bg-white { background-color: var(--cjm-surface); }
+.cjm-design-2026 .cjm-phase5c-ferias .bg-slate-50 { background-color: var(--cjm-surface-muted); }
+.cjm-design-2026 .cjm-phase5c-ferias .bg-slate-100 { background-color: var(--cjm-primary-soft); }
+.cjm-design-2026 .cjm-phase5c-ferias :is(.border-slate-100, .border-slate-200, .border-slate-300) {
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5c-ferias :is(.text-slate-900, .text-slate-700) { color: var(--cjm-text); }
+.cjm-design-2026 .cjm-phase5c-ferias :is(.text-slate-600, .text-slate-500) { color: var(--cjm-muted); }
+.cjm-design-2026 .cjm-phase5c-ferias :is(section, header) { min-width: 0; }
+.cjm-design-2026 .cjm-phase5c-ferias > header {
+  border-color: var(--cjm-border);
+  border-radius: 18px;
+  box-shadow: var(--cjm-shadow);
+}
+.cjm-design-2026 .cjm-phase5c-ferias > section {
+  border-radius: 17px;
+  border-color: var(--cjm-border);
+  box-shadow: var(--cjm-shadow);
+}
+.cjm-design-2026 .cjm-phase5c-ferias :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  background-color: var(--cjm-surface);
+  color: var(--cjm-text);
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5c-ferias input[readonly] { background-color: var(--cjm-surface-muted); }
+.cjm-design-2026 .cjm-phase5c-ferias :is(button, input, select, textarea):focus-visible,
+.cjm-design-2026 .cjm-phase5c-ferias label:focus-within:has(input[type='file']) {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 .cjm-phase5c-ferias button { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5c-ferias button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--cjm-primary);
+}
+.cjm-design-2026 .cjm-phase5c-ferias :is(.break-all, .truncate) { overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  .cjm-design-2026 .cjm-phase5c-jornada section.rounded-3xl { padding: 1rem; }
+  .cjm-design-2026 .cjm-phase5c-jornada .lg\:min-w-\[520px\] { min-width: 0; }
+  .cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs { gap: .35rem; }
+  .cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs button { min-height: 48px; }
+  .cjm-design-2026 .cjm-phase5c-ferias { padding-inline: 0; }
+  .cjm-design-2026 .cjm-phase5c-ferias :is(input, textarea, select, button) { max-width: 100%; }
+}
+@media (max-width: 390px) {
+  .cjm-design-2026 .cjm-phase5c-jornada :is(.rounded-3xl, .rounded-2xl) { border-radius: 14px; }
+  .cjm-design-2026 .cjm-phase5c-ferias :is(section, header) { border-radius: 14px; }
+  .cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs button { padding-inline: .55rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cjm-design-2026 .cjm-phase5c-agenda .agenda2-tabs button,
+  .cjm-design-2026 .cjm-phase5c-ferias button { transition-duration: 0s; }
+}
+:root[data-theme='dark'] .cjm-design-2026 .cjm-phase5c-ferias > header img[alt='Logotipo CJM'] {
+  filter: brightness(0) invert(1);
+}
+
+/* 5C Ferias: captura, progreso y acciones coherentes con ambos temas. */
+.cjm-design-2026 .cjm-phase5c-ferias :is(.fair-card-capture, .fair-completion, button[aria-pressed='true']) {
+  background: var(--cjm-primary-soft);
+  color: var(--cjm-text);
+  border-color: var(--cjm-primary-border);
+}
+.cjm-design-2026 .cjm-phase5c-ferias .fair-card-capture :is(.text-blue-900, .text-blue-950) { color: var(--cjm-text); }
+.cjm-design-2026 .cjm-phase5c-ferias .fair-card-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.75rem; }
+.cjm-design-2026 .cjm-phase5c-ferias .fair-card-state { font-size:.75rem; font-weight:600; color:var(--cjm-muted); overflow-wrap:anywhere; }
+.cjm-design-2026 .cjm-phase5c-ferias .fair-completion-bar { display:block; width:100%; height:.55rem; margin:.75rem 0; accent-color:var(--cjm-action); }
+.cjm-design-2026 .cjm-phase5c-ferias :is(button.bg-blue-700, button.bg-slate-900) { background:var(--cjm-action); color:var(--cjm-on-action); }
+.cjm-design-2026 .cjm-phase5c-ferias :is(button, summary, label) { overflow-wrap:anywhere; }
+.cjm-design-2026 .cjm-phase5c-ferias summary:focus-visible { outline:2px solid var(--cjm-action); outline-offset:3px; }
+.cjm-design-2026 .cjm-phase5c-ferias .fair-card-capture label { min-width:0; }

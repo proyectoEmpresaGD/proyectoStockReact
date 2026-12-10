@@ -1,3 +1,4 @@
+import { verifyUploadSelectionError } from '../../shared/verifyUploadLimits.js';
 // src/services/verifyClient.js
 
 export async function verifyBatch(
@@ -19,11 +20,8 @@ export async function verifyBatch(
         );
     }
 
-    if (!Array.isArray(files) || files.length === 0) {
-        throw new Error(
-            'Debes seleccionar al menos un archivo.'
-        );
-    }
+    const selectionError = verifyUploadSelectionError(files);
+    if (selectionError) throw new Error(selectionError);
 
     const url = `${API_BASE}/api/verify/batch`;
 

@@ -1,0 +1,107 @@
+/* APP STOCK · Fase 5, integración II · 2026-12-01
+   Ajustes estrictamente visuales y de accesibilidad: CRM, usuarios y vacaciones.
+   Diseño A editorial / B operativo, densidad equilibrada. Todas las reglas de
+   negocio, rutas, permisos, eventos y contratos de API permanecen intactos.
+   Nunca se aplica a documentos imprimibles, login o páginas ajenas a estas tres.
+*/
+
+/* CLIENTES: filtros y resultados con lectura cómoda en escritorio/móvil. */
+.cjm-design-2026 .cjm-phase5b-clientes { min-width: 0; }
+.cjm-design-2026 .cjm-phase5b-clientes .cjm-toolbar { border-radius: 17px; }
+.cjm-design-2026 .cjm-phase5b-clientes .clients-directory__search { min-width: 0; }
+.cjm-design-2026 .cjm-phase5b-clientes .cjm-table-shell { border-radius: 16px; }
+.cjm-design-2026 .cjm-phase5b-clientes .cjm-table th,
+.cjm-design-2026 .cjm-phase5b-clientes .cjm-table td { vertical-align: middle; }
+.cjm-design-2026 .cjm-phase5b-clientes .cjm-table td:nth-child(2) {
+  font-variant-numeric: tabular-nums;
+}
+.cjm-design-2026 .cjm-phase5b-clientes .cjm-segmented button {
+  min-height: 44px;
+}
+.cjm-design-2026 .cjm-phase5b-clientes :is(input, select, button):focus-visible {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+
+/* USUARIOS: tabla operativa y formulario sin recortes en resoluciones pequeñas. */
+.cjm-design-2026 .cjm-phase5b-usuarios { min-width: 0; }
+.cjm-design-2026 .cjm-phase5b-usuarios .cjm-toolbar { border-radius: 17px; }
+.cjm-design-2026 .cjm-phase5b-usuarios .cjm-table-shell { border-radius: 16px; }
+.cjm-design-2026 .cjm-phase5b-usuarios .cjm-table td { vertical-align: middle; }
+.cjm-design-2026 .cjm-phase5b-usuarios .cjm-table td:nth-child(3) {
+  overflow-wrap: anywhere;
+}
+.cjm-design-2026 .cjm-phase5b-usuarios .cjm-icon-button { min-width: 44px; min-height: 44px; }
+.cjm-design-2026 .cjm-phase5b-usuarios :is(button, input, select):focus-visible {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+
+/* RR. HH. / VACACIONES: sustituir exclusivamente la escala de grises rígida.
+   Mantener sin cambios los colores semánticos de aprobado, rechazado y pendiente. */
+.cjm-design-2026 .cjm-phase5b-rrhh { min-width: 0; }
+.cjm-design-2026 .cjm-phase5b-rrhh .bg-white { background-color: var(--cjm-surface); }
+.cjm-design-2026 .cjm-phase5b-rrhh .bg-slate-50 { background-color: var(--cjm-surface-muted); }
+.cjm-design-2026 .cjm-phase5b-rrhh .bg-slate-100 { background-color: var(--cjm-primary-soft); }
+.cjm-design-2026 .cjm-phase5b-rrhh .border-slate-200,
+.cjm-design-2026 .cjm-phase5b-rrhh .border-slate-100 { border-color: var(--cjm-border); }
+.cjm-design-2026 .cjm-phase5b-rrhh .text-slate-900,
+.cjm-design-2026 .cjm-phase5b-rrhh .text-slate-800,
+.cjm-design-2026 .cjm-phase5b-rrhh .text-slate-700 { color: var(--cjm-text); }
+.cjm-design-2026 .cjm-phase5b-rrhh .text-slate-600,
+.cjm-design-2026 .cjm-phase5b-rrhh .text-slate-500,
+.cjm-design-2026 .cjm-phase5b-rrhh .text-slate-400 { color: var(--cjm-muted); }
+.cjm-design-2026 .cjm-phase5b-rrhh .bg-slate-900 { background-color: var(--cjm-primary-deep); }
+.cjm-design-2026 .cjm-phase5b-rrhh .hover\:bg-slate-50:hover { background-color: var(--cjm-surface-muted); }
+.cjm-design-2026 .cjm-phase5b-rrhh .hover\:bg-slate-100:hover { background-color: var(--cjm-primary-soft); }
+.cjm-design-2026 .cjm-phase5b-rrhh .hover\:text-slate-900:hover,
+.cjm-design-2026 .cjm-phase5b-rrhh .hover\:text-slate-800:hover { color: var(--cjm-text); }
+.cjm-design-2026 .cjm-phase5b-rrhh :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  background-color: var(--cjm-surface);
+  color: var(--cjm-text);
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5b-rrhh :is(button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 .cjm-phase5b-rrhh :is(button, select, input[type='date']) { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5b-rrhh table { font-variant-numeric: tabular-nums; }
+.cjm-design-2026 .cjm-phase5b-rrhh :is(th, td) { vertical-align: top; }
+.cjm-design-2026 .cjm-phase5b-rrhh h1,
+.cjm-design-2026 .cjm-phase5b-rrhh h2 { letter-spacing: -.015em; }
+
+/* En modo oscuro el botón activo mantiene una superficie oscura y texto blanco;
+   --cjm-primary-deep es claro en ese modo y no daría contraste. */
+:root[data-theme='dark'] .cjm-design-2026 .cjm-phase5b-rrhh .bg-slate-900 {
+  background-color: #294c72;
+}
+:root[data-theme='dark'] .cjm-design-2026 .cjm-phase5b-rrhh .bg-slate-900.text-white {
+  color: #fff;
+}
+
+@media (max-width: 767px) {
+  .cjm-design-2026 .cjm-phase5b-clientes .cjm-toolbar-group { gap: .75rem; }
+  .cjm-design-2026 .cjm-phase5b-usuarios .cjm-toolbar { padding: 1rem; }
+  .cjm-design-2026 .cjm-phase5b-rrhh section { min-width: 0; }
+  .cjm-design-2026 .cjm-phase5b-rrhh :is(table, .overflow-x-auto) { max-width: 100%; }
+  .cjm-design-2026 .cjm-phase5b-rrhh .overflow-x-auto { overscroll-behavior-x: contain; }
+  .cjm-design-2026 .cjm-phase5b-rrhh .flex.w-fit { max-width: 100%; flex-wrap: wrap; }
+}
+@media (max-width: 390px) {
+  .cjm-design-2026 .cjm-phase5b-clientes .cjm-segmented { max-width: 100%; }
+  .cjm-design-2026 .cjm-phase5b-rrhh .rounded-3xl { border-radius: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cjm-design-2026 .cjm-phase5b-rrhh :is(button, input, select) { scroll-behavior: auto; }
+}
+/* Estado inactivo con suficiente distinción respecto a las acciones disponibles. */
+.cjm-design-2026 .cjm-phase5b-rrhh button:disabled {
+  cursor: not-allowed;
+  opacity: .65;
+}
+.cjm-design-2026 .cjm-phase5b-rrhh button:disabled.bg-slate-900 {
+  background-color: var(--cjm-muted);
+}

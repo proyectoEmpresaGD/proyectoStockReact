@@ -1,3 +1,4 @@
+import { acceptEstimatedDates } from '../features/stock/estimatedDateRequests.js';
 import { translateCurrent } from '../i18n/translations.js';
 import TranslatedText from '../i18n/TranslatedText.jsx';
 import { useSearchParams } from 'react-router-dom';
@@ -14,6 +15,8 @@ import { FaTimes } from 'react-icons/fa';
 import { FiHelpCircle, FiPackage } from 'react-icons/fi';
 import PageShell from '../common/PageShell.jsx';
 import PageHeader from '../common/PageHeader.jsx';
+import { QueryLoading, QueryError } from '../common/QueryState.jsx';
+import EmptyState from '../common/EmptyState.jsx';
 
 function Stock() {
     const { token } = useAuthContext();
@@ -24,12 +27,14 @@ function Stock() {
     const SEARCH_FETCH_LIMIT = 5000;
 
     const [stocks, setStocks] = useState([]);
-    const [loadingStock, setLoadingStock] = useState(false);
+    const [loadingStock, setLoadingStock] = useState(true);
+    const [stockError, setStockError] = useState(false);
+    const [stockRetry, setStockRetry] = useState(0);
+    const [hasSearched, setHasSearched] = useState(false);
     const [loadingSearch, setLoadingSearch] = useState(false);
     const [loadingFechas, setLoadingFechas] = useState(false);
     const [error, setError] = useState(null);
     const [resultsRaw, setResultsRaw] = useState([]);
-    const [combinedResults, setCombinedResults] = useState([]);
     const [currentPage, setCurrentPage] = useState(1);
     const [searchTerm, setSearchTerm] = useState('');
     const [suggestions, setSuggestions] = useState([]);
@@ -194,10 +199,15 @@ function Stock() {
     useEffect(() => {
         if (!token) return;
 
+        const controller = new AbortController();
         setLoadingStock(true);
-        setError(null);
+        setStockError(false);
+        setStocks([]);
+        requestedFechasRef.current = new Set();
+        setFechasByCode({});
 
         fetch(`${import.meta.env.VITE_API_BASE_URL}/api/stock`, {
+            signal: controller.signal,
             headers: { Authorization: `Bearer ${token}` },
         })
             .then((response) => {
@@ -208,20 +218,15 @@ function Stock() {
                 return response.json();
             })
             .then((stockData) => {
-                setStocks(Array.isArray(stockData) ? stockData : []);
+                if (!Array.isArray(stockData)) throw new Error("Invalid stock response");
+                if (!controller.signal.aborted) setStocks(stockData);
             })
-            .catch((err) => setError(err.message))
-            .finally(() => setLoadingStock(false));
-    }, [token]);
+            .catch(() => { if (!controller.signal.aborted) setStockError(true); })
+            .finally(() => { if (!controller.signal.aborted) setLoadingStock(false); });
+        return () => controller.abort();
+    }, [token, stockRetry]);
 
-    useEffect(() => {
-        if (!resultsRaw.length) {
-            setCombinedResults([]);
-            return;
-        }
-
-        setCombinedResults(computeCombined(resultsRaw));
-    }, [resultsRaw, computeCombined]);
+    const combinedResults = useMemo(() => computeCombined(resultsRaw), [resultsRaw, computeCombined]);
 
     const totalPages = useMemo(() => {
         const count = combinedResults.length;
@@ -234,18 +239,16 @@ function Stock() {
     }, [combinedResults, currentPage]);
 
     useEffect(() => {
+        setLoadingFechas(false);
         if (!token) return;
-        if (!resultsRaw.length) return;
+        if (!resultsRaw.length || loadingSearch) return;
 
-        const visibleList = resultsRaw.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+        const visibleList = resultsRaw.filter((product) => !isExcludedBrand(product) && (isValidProduct(product) || matchesLinkedProduct(product, linkedProductCode))).slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
         const codesAll = visibleList.map((product) => normStr(product.codprodu)).filter(Boolean);
-        const codes = codesAll.filter((code) => !requestedFechasRef.current.has(code));
+        const completedCodes = requestedFechasRef.current;
+        const codes = [...new Set(codesAll)].filter((code) => !completedCodes.has(code));
 
         if (!codes.length) return;
-
-        for (const code of codes) {
-            requestedFechasRef.current.add(code);
-        }
 
         fechasAbortRef.current?.abort?.();
 
@@ -260,18 +263,15 @@ function Stock() {
             cache: 'no-store',
         })
             .then((response) => (response.ok ? response.json() : Promise.reject(new Error('Error loading fechas'))))
-            .then((data) => setFechasByCode((prev) => ({ ...prev, ...data })))
-            .catch((err) => {
-                if (err?.name === 'AbortError') return;
-
-                for (const code of codes) {
-                    requestedFechasRef.current.delete(code);
-                }
+            .then((data) => {
+                const accepted = acceptEstimatedDates({ codes, data, completedCodes, currentCodes: requestedFechasRef.current, signal: controller.signal });
+                if (accepted && Object.keys(accepted).length) setFechasByCode((prev) => ({ ...prev, ...accepted }));
             })
-            .finally(() => setLoadingFechas(false));
+            .catch(() => { /* Failed or cancelled codes remain eligible for a later request. */ })
+            .finally(() => { if (!controller.signal.aborted) setLoadingFechas(false); });
 
         return () => controller.abort();
-    }, [token, resultsRaw, currentPage, itemsPerPage, normStr]);
+    }, [token, resultsRaw, currentPage, itemsPerPage, normStr, loadingSearch, isExcludedBrand, isValidProduct, linkedProductCode]);
 
     const fuzzyFilter = useCallback(
         (product, term) =>
@@ -323,7 +323,7 @@ function Stock() {
                             )
                         : [];
 
-                    setSuggestions(validSuggestions);
+                    if (!controller.signal.aborted) setSuggestions(validSuggestions);
                 })
                 .catch(() => { });
         }, 250);
@@ -341,6 +341,7 @@ function Stock() {
             if (!cleanQuery) return;
 
             setLoadingSearch(true);
+            setHasSearched(true);
             setError(null);
             setLinkedProductCode('');
 
@@ -369,18 +370,23 @@ function Stock() {
                     return response.json();
                 })
                 .then((data) => {
+                    if (controller.signal.aborted) return;
                     setResultsRaw(Array.isArray(data) ? data : []);
+                    if (!Array.isArray(data)) throw new Error("Invalid search response");
                     setCurrentPage(1);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                 })
                 .catch((err) => {
-                    if (err?.name === 'AbortError') return;
+                    if (controller.signal.aborted || err?.name === 'AbortError') return;
+                    setResultsRaw([]);
                     setError(translateCurrent('No se ha podido realizar la búsqueda.'));
                 })
-                .finally(() => setLoadingSearch(false));
+                .finally(() => { if (!controller.signal.aborted) setLoadingSearch(false); });
         },
         [token, SEARCH_FETCH_LIMIT]
     );
+
+    useEffect(() => () => searchAbortRef.current?.abort(), [token]);
 
     // Acceso directo desde Entradas: consulta la referencia exacta y muestra
     // también libros/muestrarios que no pasan los filtros del buscador general.
@@ -399,6 +405,7 @@ function Stock() {
         setError(null);
         setResultsRaw([]);
         setLoadingSearch(true);
+        setHasSearched(true);
         requestedFechasRef.current = new Set();
         setFechasByCode({});
         fetch(`${import.meta.env.VITE_API_BASE_URL}/api/products/${encodeURIComponent(linkedQueryCode)}`, {
@@ -485,7 +492,7 @@ function Stock() {
                     headers: { Authorization: `Bearer ${token}` },
                 });
 
-                if (!response.ok) return [];
+                if (!response.ok) throw new Error("Could not load batches");
 
                 const raw = await response.json();
 
@@ -495,8 +502,9 @@ function Stock() {
                         ? raw.lotes
                         : Array.isArray(raw?.data)
                             ? raw.data
-                            : [];
+                            : null;
 
+                if (!arr) throw new Error("Invalid batches response");
                 return normalizeLots(arr);
             };
 
@@ -544,10 +552,10 @@ function Stock() {
         return () => input.removeEventListener('keydown', onKeyDown);
     }, [performSearch]);
 
-    const anyLoading = loadingStock;
+    const anyLoading = loadingStock || loadingSearch;
 
     return (
-        <PageShell maxWidth="max-w-6xl" className="mt-16 sm:mt-20">
+        <PageShell maxWidth="max-w-6xl" variant="operational" className="cjm-stock-page mt-5 sm:mt-6">
             <PageHeader
                 eyebrow="Operaciones · Almacén"
                 title="Consulta de stock"
@@ -565,7 +573,7 @@ function Stock() {
                 )}
             />
 
-            <LocalizedElement><section className="cjm-toolbar mt-5 sm:mt-6" aria-label="Buscador de stock">
+            <LocalizedElement><section className="cjm-toolbar cjm-stock-search-panel mt-5 sm:mt-6" aria-label="Buscador de stock">
                 <div ref={wrapperRef}>
                     <SearchBar
                         searchTerm={searchTerm}
@@ -592,7 +600,7 @@ function Stock() {
                             </span>
                         )}
 
-                        {!!combinedResults.length && (
+                        {!anyLoading && !stockError && !error && !!combinedResults.length && (
                             <span className="cjm-badge sm:ml-auto">
                                 {combinedResults.length} <TranslatedText>resultado</TranslatedText>{combinedResults.length === 1 ? '' : 's'}
                             </span>
@@ -601,20 +609,15 @@ function Stock() {
                 </div>
             </section></LocalizedElement>
 
-            {error && (
-                <div className="cjm-alert cjm-alert-error mt-4" role="alert">
-                    {error}
-                </div>
-            )}
-
-            <section className="mt-5 sm:mt-6" aria-live="polite">
+            <section className="cjm-stock-results mt-5 sm:mt-6" aria-busy={anyLoading}>
                 {anyLoading ? (
-                    <div className="cjm-empty-state flex min-h-44 items-center justify-center">
-                        <span className="inline-flex items-center gap-3 text-sm font-semibold app-text">
-                            <AiOutlineLoading3Quarters className="animate-spin text-2xl text-[var(--cjm-primary-deep)]" />
-                            <TranslatedText>Preparando el stock…</TranslatedText>
-                        </span>
-                    </div>
+                    <QueryLoading message={loadingStock ? "Preparando el stock…" : "Buscando productos…"} />
+                ) : stockError ? (
+                    <QueryError message="No se ha podido cargar el stock." onRetry={() => setStockRetry(n => n + 1)} />
+                ) : error ? (
+                    <QueryError message={error} />
+                ) : hasSearched && !combinedResults.length ? (
+                    <EmptyState title={translateCurrent("No se han encontrado artículos.")} description={translateCurrent("Prueba con otra referencia o descripción.")} />
                 ) : (
                     <>
                         <ProductTable products={pagedProducts} fetchProductLots={fetchProductLots} />

@@ -35,7 +35,8 @@ export async function createCommercialPdf(report, options = {}) {
   const monthly = geo ? (report.monthly || []).map(m => ({label:m.mes,actual:Number(m.actual),anterior:Number(m.anterior)})) : [];
   // PDF ejecutivo: solo los 4-5 datos necesarios para interpretar el gráfico.
   const preferred = products ? ['marcas','articulos','referenciasNuevas','referenciasSinActividadActual']
-    : geo ? ['facturacionActual','facturacionAnterior','clientesCartera']
+    : geo ? ['facturacionActual','facturacionAnterior','clientesCartera',
+      'clientesConFacturasActual','clientesConFacturasAnterior','clientesSinFacturacionAmbos']
     : filters.type === 'analisis_clientes' ? ['facturacionActual','facturacionAnterior','variacionFacturacion','clientesConCaida']
     : filters.type === 'evolucion' ? ['variacionFacturacion','clientesDescienden','clientesCrecen','facturacionActual']
     : filters.type === 'sin_facturacion' ? ['variacionFacturacion','clientesSinFacturacionActual','facturacionAnterior']
@@ -53,6 +54,11 @@ export async function createCommercialPdf(report, options = {}) {
   if (summary.totalesParciales) entries.unshift(['Estado del informe: cifras parciales', `Revisar ${summary.facturasSinImporte} facturas sin importe`]);
   const readableSummaryNames = {
     clientes: 'Clientes de tu cartera', clientesCartera: 'Clientes de la cartera',
+    clientesConFacturasActual: 'Cartera con facturas en período actual',
+    clientesConFacturasAnterior: 'Cartera con facturas en período anterior',
+    clientesSinFacturacionActual: 'Cartera sin factura en período actual',
+    clientesSinFacturacionAnterior: 'Cartera sin factura en período anterior',
+    clientesSinFacturacionAmbos: 'Cartera sin factura en ambos períodos',
     clientesConFacturas: 'Clientes que tienen facturas', clientesPropios: 'Clientes del representante principal',
     clientesSubrepresentantes: 'Clientes de representantes del equipo',
     facturacionActual: 'Facturación del período seleccionado',
@@ -75,8 +81,15 @@ export async function createCommercialPdf(report, options = {}) {
     facturasSinImporteActual: 'Facturas sin importe del período seleccionado',
     facturasSinImporteAnterior: 'Facturas sin importe del año anterior',
   };
-  // PDF ejecutivo: referencias ordenadas por cantidad; Excel conserva el detalle.
-  const productRows = products ? [...rows].sort((a,b)=>Number(b.unidades||0)-Number(a.unidades||0)||String(a.articulo).localeCompare(String(b.articulo),'es')) : [];
+  // PDF ejecutivo: cantidades netas de mayor magnitud, con signo; Excel conserva el detalle.
+  const productRows = products ? [...rows].sort((a,b) => {
+    const aQty = Number(a.unidades || 0);
+    const bQty = Number(b.unidades || 0);
+    // La tabla ejecutiva debe coincidir con el ranking firmado del gráfico:
+    // primero magnitud neta, después ventas frente a devoluciones a igual magnitud.
+    return Math.abs(bQty) - Math.abs(aQty) || bQty - aQty ||
+      String(a.articulo).localeCompare(String(b.articulo), 'es');
+  }) : [];
   // El PDF es una hoja ejecutiva: muestra el resultado principal, no un volcado del ERP.
   const meetingRows = [...rows].sort((a,b) => filters.type === 'analisis_clientes'
     ? filters.ordenClientes === 'nombre' ? String(a.cliente).localeCompare(String(b.cliente),'es')
@@ -119,6 +132,7 @@ export async function createCommercialPdf(report, options = {}) {
     period:`${filters.from} a ${filters.to}`,
     scope:'Cartera actual y facturas de vendedores autorizados, incluidos los subrepresentantes permitidos. Se respetan las series H/HH.' + (filters.type === 'analisis_clientes' ? ` País: ${filters.pais || 'Todos'}. Actividad: ${({todos:'Todos',cartera:'Cartera actual',activos:'Con facturas',inactivos:'Sin facturas',perdidos:'Sin facturas actuales, con anteriores',nuevos:'Solo facturas actuales',crecen:'En crecimiento',descienden:'En descenso'})[filters.actividad] || 'Todos'}.` : ''),
     summary:entries.map(([key,value])=>[readableSummaryNames[key] || key.replace(/([A-Z])/g,' $1'),value]),
+    summaryLimit: geo ? entries.length : undefined, // Todos los indicadores de actividad, también con totales parciales.
     chart: products && chartMetric === 'importe' && report.brandCharts?.length ? report.brandCharts : graph,
     chartTitle:products && chartMetric === 'importe' ? (filters.type==='articulos_cliente'?'Facturación por marca del cliente':'Facturación por marca y país') : commercialChartTitle(report), monthly,
     chartDescription:products ? 'Cantidad neta del período actual. Compara únicamente referencias con la misma unidad de medida.' : chartHelp.easy,
@@ -173,8 +187,9 @@ export function commercialReportChartItems(report){
   else if(filters.type==='evolucion') items=rows.map(r=>({label:r.cliente,value:Number(r.diferencia||0)})).sort((a,b)=>Math.abs(b.value)-Math.abs(a.value));
   else if(filters.type==='sin_facturacion') items=rows.map(r=>({label:r.cliente,value:Number(r.anterior||0)})).sort((a,b)=>Math.abs(b.value)-Math.abs(a.value));
   else if(filters.type==='articulos_cliente'||filters.type==='articulos_pais') {
-    items=rows.filter(r=>Number(r.unidades)>0).map(r=>({label:`${r.articulo} · ${filters.type==='articulos_cliente' ? (r.cliente_codigo || r.cliente || '') : (r.pais || '')} · ${r.marcaNombre || 'Sin marca'}${r.descripcion && r.descripcion!==r.articulo ? ` · ${r.descripcion}` : ''}`,value:Number(r.unidades)}));
-    items.sort((a,b)=>b.value-a.value || a.label.localeCompare(b.label,'es'));
+    // No excluir abonos: los gráficos de pantalla, Excel y PDF deben reflejar su signo.
+    items=rows.filter(r=>Number(r.unidades)!==0).map(r=>({label:`${r.articulo} · ${filters.type==='articulos_cliente' ? (r.cliente_codigo || r.cliente || '') : (r.pais || '')} · ${r.marcaNombre || 'Sin marca'}${r.descripcion && r.descripcion!==r.articulo ? ` · ${r.descripcion}` : ''}`,value:Number(r.unidades)}));
+    items.sort((a,b)=>Math.abs(b.value)-Math.abs(a.value) || b.value-a.value || a.label.localeCompare(b.label,'es'));
   } else {
     items=rows.map(r=>({label: ['paises','provincias'].includes(filters.type)?(r.cliente||r.etiqueta):r.cliente,value:Number(r.actual||0)}));
     items.sort((a,b)=>['principales','cartera'].includes(filters.type)?b.value-a.value:Math.abs(b.value)-Math.abs(a.value));

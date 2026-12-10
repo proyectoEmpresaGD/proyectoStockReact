@@ -683,3 +683,36 @@ test('artículos: administrador puede elegir solo el vendedor sin expandir equip
  assert.equal(service.makeCommercialReport(source,{...f,actividad:'activos'}).rows[0].codigo,'B');
  assert.throws(()=>service.parseCommercialFilters({...f,actividad:'incorrecta'}),/actividad/);
  });
+
+test('Excel comercial general protege nombres con signos de fórmula tras caracteres invisibles', async () => {
+  const sheets = {};
+  const col = n => { let x=n+1, s=''; while (x) {x--;s=String.fromCharCode(65+x%26)+s;x=Math.floor(x/26);} return s; };
+  const mock = { utils: {
+    book_new: () => ({ SheetNames:[], Sheets:{} }),
+    encode_col: col,
+    encode_cell: ({r,c}) => `${col(c)}${r+1}`,
+    aoa_to_sheet: values => {
+      const sh={values};
+      values.forEach((row,r)=>row.forEach((v,c)=>{
+        if(v!==undefined) sh[`${col(c)}${r+1}`]={v,t:typeof v==='number'?'n':'s'};
+      }));
+      return sh;
+    },
+    book_append_sheet: (wb,sh,name) => { sheets[name]=sh;wb.SheetNames.push(name);wb.Sheets[name]=sh; },
+  }, write: () => Buffer.from('mock') };
+  const samples = ['\u200B=1+2','\u2060+7','\u200D@SUM(1,1)','\u200B-NAME','Cliente normal'];
+  const source = samples.map((cliente,i) => ({
+    codigo:String(99000+i),cliente,representante:'07',actual:125.5,anterior:20,
+    documentos_actual:1,documentos_anterior:1,
+  }));
+  const prepared=service.makeCommercialReport(source,filters);
+  await service.createCommercialExcel({...prepared,filters},{xlsx:mock});
+  const exported=sheets.Clientes.values.slice(3);
+  for(const name of samples) {
+    const record=exported.find(row=>String(row[0]).includes(name));
+    assert.ok(record,`Cliente no encontrado: ${name}`);
+    assert.equal(record[0],name==='Cliente normal' ? name : `'${name}`);
+    assert.ok(record.some(value=>value===125.5),'importes numéricos intactos');
+  }
+  assert.ok(sheets.Clientes['!autofilter'], 'se conserva el filtro de Excel');
+});

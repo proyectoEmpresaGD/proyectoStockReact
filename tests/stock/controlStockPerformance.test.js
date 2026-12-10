@@ -44,21 +44,19 @@ test('Los filtros de referencia exacta y familia se aplican antes de agregar con
 });
 
 test('Las fórmulas de planificación y el orden de resultados permanecen idénticos', () => {
-    const start = '            SELECT\n                productos_base.codprodu,';
-    const stop = '            LIMIT $2';
-    const a = baseline.indexOf(start);
-    const b = model.indexOf(start, model.indexOf('static async getControlStock({'));
-    assert.ok(a >= 0 && b >= 0);
-    const current = model.slice(b, model.indexOf(stop, b) + stop.length);
-    const reference = baseline.slice(a, baseline.indexOf(stop, a) + stop.length);
-    // La fórmula de cada campo calculado permanece idéntica; sólo cambia
-    // la forma de obtener el proveedor y la fuente de datos de ventas.
-    const calculations = (sql) => sql.slice(
-        sql.indexOf('                CASE\n                    WHEN productos_base.tipo'),
-        sql.indexOf('            FROM productos_base')
-    );
-    const withoutHist = (v) => v.replace(/\s*(?:-- Historial detallado se genera sólo para los resultados ya limitados\.\n\s*)?NULL::json AS __history_placeholder|\s*COALESCE\(resumen_consumo\.monthly_history, '\[\]'::json\) AS monthly_history/, '');
-    assert.equal(withoutHist(calculations(current)), withoutHist(calculations(reference)));
+    // Se compara el bloque de fórmulas, no su posición dentro del SELECT.
+    // La optimización movió el cálculo a un CTE materializado con columnas
+    // internas y el histórico se construye después de LIMIT.
+    const legacySql = baseline.replace(/\r\n/g, '\n');
+    const currentSql = model.replace(/\r\n/g, '\n');
+    const calculationStart = '                CASE\n                    WHEN productos_base.tipo';
+    const first = legacySql.indexOf(calculationStart);
+    const currentStart = currentSql.indexOf(calculationStart, currentSql.indexOf('resultados_priorizados AS MATERIALIZED'));
+    assert.ok(first >= 0 && currentStart >= 0);
+    const original = legacySql.slice(first, legacySql.indexOf('                COALESCE(resumen_consumo.monthly_history', first)).trim();
+    const currentCalculations = currentSql.slice(currentStart, currentSql.indexOf('                -- Historial detallado se genera', currentStart)).trim();
+    assert.equal(currentCalculations, original, 'Las fórmulas de cantidades y cobertura no deben cambiar');
+    const current = currentSql.slice(currentSql.indexOf('resultados_priorizados AS MATERIALIZED'), currentSql.indexOf('            LIMIT $2', currentStart) + '            LIMIT $2'.length);
     assert.match(current, /AND \(\$\{includeCatalogMatch\} OR COALESCE\(resumen_consumo\.consumo_total_periodo, 0\) > 0\)/);
     assert.match(current, /AND \(\$\{includeCatalogMatch\} OR \(/);
     assert.match(current, /recommended_net_next_month DESC/);

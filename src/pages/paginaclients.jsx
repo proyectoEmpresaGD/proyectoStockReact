@@ -1,12 +1,11 @@
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
 import TranslatedText from '../i18n/TranslatedText.jsx';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Select from 'react-select';
 import {
     FiChevronDown,
     FiFilter,
-    FiLoader,
     FiRotateCcw,
     FiShield,
     FiTrendingUp,
@@ -22,7 +21,7 @@ import ClientOwnershipCheck from '../components/clientes/ClientOwnershipCheck.js
 import PaginationControls from '../components/PaginationControls';
 import PageShell from '../common/PageShell.jsx';
 import PageHeader from '../common/PageHeader.jsx';
-import { mapWithConcurrency } from '../utils/mapWithConcurrency.js';
+import { QueryLoading, QueryError } from '../common/QueryState.jsx';
 
 export default function Clients() {
     const { token, user } = useAuthContext();
@@ -30,8 +29,11 @@ export default function Clients() {
 
     const [clients, setClients] = useState([]);
     const [clientBillings, setClientBillings] = useState({});
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [listError, setListError] = useState('');
+    const [reloadList, setReloadList] = useState(0);
     const [errorMessage, setErrorMessage] = useState('');
+    const [detailLoading, setDetailLoading] = useState(false);
 
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
@@ -65,6 +67,17 @@ export default function Clients() {
     const [ownershipCheckOpen, setOwnershipCheckOpen] = useState(false);
     const [modalInitialTab, setModalInitialTab] = useState('info');
 
+    const detailRequestRef = useRef(null);
+    useEffect(() => {
+        setDetailLoading(false);
+        return () => detailRequestRef.current?.abort();
+    }, [token, portfolioView, user?.id]);
+    useEffect(() => {
+        setErrorMessage('');
+        setModalVisible(false);
+        setSelectedClientDetails(null);
+    }, [user?.id, portfolioView]);
+
     useEffect(() => {
         const country = searchParams.get('codpais');
         const provinceCode = searchParams.get('codprov');
@@ -79,6 +92,7 @@ export default function Clients() {
     useEffect(() => {
         const timeoutId = window.setTimeout(() => {
             setDebouncedSearchTerm(searchTerm.trim());
+            setCurrentPage(1);
         }, 300);
 
         return () => window.clearTimeout(timeoutId);
@@ -96,6 +110,7 @@ export default function Clients() {
 
         const fetchAll = async () => {
             setLoading(true);
+            setListError('');
             setErrorMessage('');
 
             try {
@@ -114,49 +129,23 @@ export default function Clients() {
                 if (!response.ok) throw new Error('No se han podido cargar los clientes.');
 
                 const data = await response.json();
+                if (controller.signal.aborted) return;
                 const currentClients = data.clients || [];
                 setClients(currentClients);
                 setTotalClients(data.total || currentClients.length || 0);
 
-                // Las mismas consultas y cálculo, sin abrir una conexión por cada
-                // cliente a la vez (páginas de hasta 100 elementos).
-                const billingEntries = await mapWithConcurrency(currentClients, 4, async (client) => {
-                    try {
-                        const billingResponse = await fetch(
-                            `${import.meta.env.VITE_API_BASE_URL}/api/pedventa/client/${client.codclien}`,
-                            {
-                                headers: { Authorization: `Bearer ${token}` },
-                                signal: controller.signal,
-                            }
-                        );
-
-                        if (!billingResponse.ok) {
-                            return [client.codclien, 0];
-                        }
-
-                        const orders = await billingResponse.json();
-                        const total = (Array.isArray(orders) ? orders : []).reduce((sum, order) => {
-                            let amount = Number(order.importe) || 0;
-                            [order.dt1, order.dt2, order.dt3].forEach((discount) => {
-                                if (Number(discount) > 0) amount *= 1 - Number(discount) / 100;
-                            });
-                            return sum + Math.max(amount, 0);
-                        }, 0);
-
-                        return [client.codclien, total];
-                    } catch (error) {
-                        if (error?.name === 'AbortError') throw error;
-                        return [client.codclien, 0];
-                    }
-                });
-
+                // El servidor devuelve los importes por cliente en la misma respuesta
+                // ya filtrada por cartera y permisos H/HH: evita N llamadas adicionales.
                 if (!controller.signal.aborted) {
-                    setClientBillings(Object.fromEntries(billingEntries));
+                    setClientBillings(Object.fromEntries(currentClients.map((client) => [
+                        client.codclien,
+                        Number(client.total_billing) || 0,
+                    ])));
                 }
             } catch (error) {
-                if (error?.name !== 'AbortError') {
+                if (!controller.signal.aborted && error?.name !== 'AbortError') {
                     console.error(error);
-                    setErrorMessage(error.message || 'No se han podido cargar los clientes.');
+                    setListError('No se han podido cargar los clientes.');
                 }
             } finally {
                 if (!controller.signal.aborted) {
@@ -177,6 +166,7 @@ export default function Clients() {
         selectedProvince,
         sortByBilling,
         portfolioView,
+        reloadList,
     ]);
 
     const updateSearchParams = (updates) => {
@@ -202,10 +192,15 @@ export default function Clients() {
     };
 
     const openClientDetails = async (clientCode, initialTab = 'info') => {
+        detailRequestRef.current?.abort();
+        setErrorMessage('');
+        const controller = new AbortController();
+        detailRequestRef.current = controller;
+        setDetailLoading(true);
         try {
             const response = await fetch(
-                `${import.meta.env.VITE_API_BASE_URL}/api/clients/${clientCode}`,
-                { headers: { Authorization: `Bearer ${token}` } }
+                `${import.meta.env.VITE_API_BASE_URL}/api/clients/${encodeURIComponent(clientCode)}`,
+                { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal }
             );
 
             const data = await response.json().catch(() => ({}));
@@ -213,13 +208,21 @@ export default function Clients() {
                 throw new Error(data.message || 'No se ha podido cargar la ficha del cliente.');
             }
 
+            if (controller.signal.aborted) return;
             setSelectedClientDetails(data);
             setModalInitialTab(initialTab);
             setModalVisible(true);
             setOwnershipCheckOpen(false);
         } catch (error) {
-            console.error(error);
-            setErrorMessage(error.message || 'No se ha podido cargar la ficha del cliente.');
+            if (!controller.signal.aborted) {
+                console.error(error);
+                setErrorMessage('No se ha podido cargar la ficha del cliente.');
+            }
+        } finally {
+            if (detailRequestRef.current === controller) {
+                detailRequestRef.current = null;
+                if (!controller.signal.aborted) setDetailLoading(false);
+            }
         }
     };
 
@@ -229,7 +232,7 @@ export default function Clients() {
     const hasActiveFilters = Boolean(searchTerm || selectedCountry || selectedProvince || sortByBilling || portfolioView === 'propia');
 
     return (
-        <PageShell maxWidth="max-w-[1800px]" className="mt-16 sm:mt-20 clients-directory">
+        <PageShell maxWidth="max-w-[1800px]" className="mt-16 sm:mt-20 clients-directory cjm-phase5b-clientes">
             <LocalizedElement><PageHeader
                 eyebrow="CRM · Comercial"
                 title="Gestión de clientes"
@@ -247,7 +250,7 @@ export default function Clients() {
                         </button>
                         <span className="cjm-brand-chip px-3 py-2 text-sm font-semibold">
                             <span className="cjm-brand-dot" aria-hidden="true" />
-                            {totalClients} <TranslatedText>cliente</TranslatedText>{totalClients === 1 ? '' : 's'}
+                            {loading || listError ? '—' : totalClients} <TranslatedText>cliente</TranslatedText>{totalClients === 1 ? '' : 's'}
                         </span>
                     </div>
                 )}
@@ -289,6 +292,7 @@ export default function Clients() {
                             setCurrentPage(1);
                         }}
                         handleSearchEnter={() => setCurrentPage(1)}
+                        debounceMs={250}
                         portfolioView={portfolioView}
                     />
                 </div>
@@ -299,6 +303,7 @@ export default function Clients() {
                         onClick={() => setFiltersOpen((value) => !value)}
                         className="cjm-secondary-button w-full"
                         aria-expanded={filtersOpen}
+                        aria-controls="cjm-clientes-filtros-avanzados"
                     >
                         <FiFilter aria-hidden="true" />
                         {filtersOpen ? 'Ocultar filtros y opciones' : 'Mostrar filtros y opciones'}
@@ -306,10 +311,12 @@ export default function Clients() {
                     </button>
                 </div>
 
-                <div className={`${filtersOpen ? 'grid' : 'hidden'} cjm-toolbar-group md:grid`}>
+                <div id="cjm-clientes-filtros-avanzados" className={`${filtersOpen ? 'grid' : 'hidden'} cjm-toolbar-group md:grid`}>
                     <label className="block">
                         <span className="cjm-control-label"><TranslatedText>País</TranslatedText></span>
                         <LocalizedElement><Select
+                            inputId="cjm-clientes-pais"
+                            instanceId="cjm-clientes-pais"
                             options={countryCodes}
                             value={countryCodes.find((option) => option.value === selectedCountry) || null}
                             onChange={(option) => {
@@ -326,6 +333,8 @@ export default function Clients() {
                     <label className="block">
                         <span className="cjm-control-label"><TranslatedText>Provincia</TranslatedText></span>
                         <LocalizedElement><Select
+                            inputId="cjm-clientes-provincia"
+                            instanceId="cjm-clientes-provincia"
                             options={provinces}
                             value={selectedProvince}
                             onChange={(option) => {
@@ -382,9 +391,9 @@ export default function Clients() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cjm-border)] pt-3">
-                    <p className="cjm-muted text-sm">
-                        <TranslatedText>Mostrando</TranslatedText> <strong className="app-text">{startItem}–{endItem}</strong> <TranslatedText>de</TranslatedText>{' '}
-                        <strong className="app-text">{totalClients}</strong>
+                    <p className="cjm-muted text-sm" role="status">
+                        <TranslatedText>Mostrando</TranslatedText> <strong className="app-text">{loading || listError ? '—' : `${startItem}–${endItem}`}</strong> <TranslatedText>de</TranslatedText>{' '}
+                        <strong className="app-text">{loading || listError ? '—' : totalClients}</strong>
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                         {hasActiveFilters && <span className="cjm-badge"><TranslatedText>Filtros activos</TranslatedText></span>}
@@ -394,20 +403,14 @@ export default function Clients() {
                 </div>
             </section></LocalizedElement>
 
-            {errorMessage && (
-                <div className="cjm-alert cjm-alert-error mt-4" role="alert">
-                    {errorMessage}
-                </div>
-            )}
+            {detailLoading && <div className="cjm-toolbar mt-3" role="status"><TranslatedText>Cargando ficha del cliente…</TranslatedText></div>}
+            {errorMessage && <QueryError message={errorMessage} />}
 
-            <section className="mt-5 sm:mt-6" aria-live="polite">
+            <section className="mt-5 sm:mt-6">
                 {loading ? (
-                    <div className="cjm-empty-state flex min-h-48 items-center justify-center">
-                        <span className="inline-flex items-center gap-3 text-sm font-semibold app-text">
-                            <FiLoader className="animate-spin text-xl text-[var(--cjm-primary-deep)]" />
-                            <TranslatedText>Cargando clientes…</TranslatedText>
-                        </span>
-                    </div>
+                    <QueryLoading message="Cargando clientes…" />
+                ) : listError ? (
+                    <QueryError message={listError} onRetry={() => setReloadList(value => value + 1)} />
                 ) : (
                     <ClientTable
                         clients={clients}
@@ -421,10 +424,11 @@ export default function Clients() {
                         handleClientClick={(clientCode) => openClientDetails(clientCode, 'info')}
                         onOpenPendingOrders={(clientCode) => openClientDetails(clientCode, 'pending')}
                         setClients={setClients}
+                        onClearFilters={hasActiveFilters ? handleClearFilters : undefined}
                     />
                 )}
 
-                {totalPages > 1 && (
+                {!loading && !listError && totalPages > 1 && (
                     <PaginationControls
                         currentPage={currentPage}
                         handlePageChange={setCurrentPage}
@@ -443,7 +447,7 @@ export default function Clients() {
                 <ClientModal
                     modalVisible={modalVisible}
                     selectedClientDetails={selectedClientDetails}
-                    closeModal={() => setModalVisible(false)}
+                    closeModal={() => { detailRequestRef.current?.abort(); setDetailLoading(false); setModalVisible(false); }}
                     updateClientBilling={() => {}}
                     initialTab={modalInitialTab}
                 />

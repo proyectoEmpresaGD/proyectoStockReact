@@ -1,4 +1,5 @@
 import Busboy from 'busboy';
+import { parseVerifyMultipart, VerifyUploadError } from '../utils/verifyMultipart.js';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import { VerifyModel } from '../models/Postgres/verify.js'
@@ -46,7 +47,7 @@ function pickRefFromString(text) {
 async function refFromMetadataWithPdfJs(buffer) {
     if (!pdfjsLib) return '';
     try {
-        const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false }).promise;
         const { info, metadata } = await doc.getMetadata().catch(() => ({ info: {}, metadata: null }));
         const candidates = [];
         if (info?.Title) candidates.push(String(info.Title));
@@ -93,7 +94,7 @@ async function textByPdfParse(buffer) {
 async function textByPdfJs(buffer) {
     if (!pdfjsLib) return '';
     try {
-        const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false }).promise;
         let acc = '';
         const maxPages = Math.min(doc.numPages, 3);
         for (let p = 1; p <= maxPages; p++) {
@@ -124,28 +125,11 @@ function refFromRawBytes(buffer) {
 }
 
 /* ---------- MULTIPART ---------- */
-function parseMultipart(req) {
-    return new Promise((resolve, reject) => {
-        const busboy = Busboy({ headers: req.headers });
-        const files = [];
-        const fields = {};
-        busboy.on('file', (_n, file, info) => {
-            const { filename, mimeType } = info || {};
-            const chunks = []; file.on('data', d => chunks.push(d));
-            file.on('end', () => files.push({ filename, mimeType, buffer: Buffer.concat(chunks) }));
-        });
-        busboy.on('field', (n, v) => { fields[n] = v; });
-        busboy.on('finish', () => resolve({ files, fields }));
-        busboy.on('error', reject);
-        req.pipe(busboy);
-    });
-}
-
 /* ---------- CONTROLLER ---------- */
 export class VerifyController {
     async batch(req, res) {
         try {
-            const { files } = await parseMultipart(req);
+            const { files } = await parseVerifyMultipart(req, Busboy);
             if (!files?.length) return res.status(400).json({ error: 'No files uploaded' });
 
             const results = [];
@@ -201,7 +185,8 @@ export class VerifyController {
 
             res.json({ total, ok: okCount, altered, notFound, results });
         } catch (err) {
-            console.error('verify/batch error:', err);
+            if (err instanceof VerifyUploadError) return res.status(err.status).json({ error: err.message });
+            console.error('verify/batch error');
             res.status(500).json({ error: 'Error en verificación' });
         }
     }

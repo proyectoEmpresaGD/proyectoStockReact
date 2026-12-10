@@ -1,3 +1,4 @@
+import { discardResponseBody } from './externalResponseCleanup.js';
 import { createHash } from 'node:crypto';
 import { proposeTicketLines } from './expenseTaxProposal.js';
 import { ticketSchema, matchesTicketSchema, ticketInstructions } from './expenseTicketReading.js';
@@ -40,6 +41,7 @@ export function createExpenseOcr({ env = process.env, fetchImpl = fetch, supplie
           response_format: { type: 'json_schema', json_schema: { name: 'expense_ticket', strict: true, schema: ticketSchema } },
         }),
       });
+      if (!response.ok || response.status === 202) discardResponseBody(response);
       if (response.status === 429) throw Object.assign(new Error('NVIDIA ha limitado las solicitudes o la cuota disponible. Espera antes de volver a intentarlo; no se usará otro proveedor.'), { status: 429 });
       if (!response.ok) throw readingError(`NVIDIA no pudo procesar el ticket (${response.status}). Revisa la clave, el acceso al modelo o inténtalo de nuevo.`);
       if (response.status === 202) throw readingError('NVIDIA dejó la lectura pendiente. Inténtalo más tarde. No se ha generado un borrador.');

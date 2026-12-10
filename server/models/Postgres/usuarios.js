@@ -1,7 +1,9 @@
+import { sessionPrefix } from '../../services/sessionCredentials.js';
 import { retryDatabaseRead } from '../../db/postgresResilience.js';
 
 
 import pool from '../../db/pool.js';
+import { withTransaction } from '../../db/withTransaction.js';
 
 const normalizeTextOrNull = (value) => {
     if (value === undefined || value === null) return null;
@@ -230,6 +232,7 @@ export class UserModel {
         const query = `
             UPDATE usuarios
             SET active_session = $1,
+                refresh_token = CASE WHEN $1 = false THEN NULL ELSE refresh_token END,
                 updated_at = now()
             RETURNING *
         `;
@@ -282,6 +285,7 @@ export class UserModel {
         const query = `
             UPDATE usuarios
             SET refresh_token = $1,
+                active_session = true,
                 updated_at = now()
             WHERE id = $2
         `;
@@ -300,8 +304,19 @@ export class UserModel {
     static async rotateRefreshToken(userId, currentToken, nextToken) {
         const { rowCount } = await pool.query(
             `UPDATE usuarios SET refresh_token = $1, updated_at = now()
-             WHERE id = $2 AND refresh_token = $3`,
+             WHERE id = $2 AND refresh_token = $3 AND active_session = true`,
             [nextToken, userId, currentToken]
+        );
+        return rowCount === 1;
+    }
+
+    // A logout from an old session cannot revoke a newer login or race a refresh rotation.
+    static async revokeSession(userId, sid) {
+        const prefix = sessionPrefix(sid);
+        const { rowCount } = await pool.query(
+            `UPDATE usuarios SET refresh_token = NULL, active_session = false, updated_at = now()
+             WHERE id = $1 AND left(refresh_token, length($2::text)) = $2::text`,
+            [userId, prefix]
         );
         return rowCount === 1;
     }
@@ -527,10 +542,7 @@ export class UserModel {
     }
 
     static async deleteUser(id) {
-        const client = await pool.connect();
-
-        try {
-            await client.query('BEGIN');
+        return withTransaction(pool, async (client) => {
             await client.query('DELETE FROM accesos WHERE user_id = $1', [id]);
 
             const result = await client.query(
@@ -538,15 +550,8 @@ export class UserModel {
                 [id]
             );
 
-            await client.query('COMMIT');
-
             return result.rows[0] || null;
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
+        });
     }
 
     static async updateUser(id, data) {

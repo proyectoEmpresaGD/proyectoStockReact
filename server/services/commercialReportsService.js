@@ -208,7 +208,8 @@ export async function addRepresentativeNamesToCommercialReport(report, { db = po
   const detail = Array.isArray(report.rows) ? report.rows : [];
   const breakdown = Array.isArray(report.representativeRows) ? report.representativeRows : [];
   const incidents = Array.isArray(report.missingInvoices) ? report.missingInvoices : [];
-  const codes = [...new Set([...detail, ...breakdown, ...incidents].map(r => clean(r.representante)).filter(Boolean))];
+  const representativeMonthly = Array.isArray(report.representativeMonthly) ? report.representativeMonthly : [];
+  const codes = [...new Set([...detail, ...breakdown, ...incidents, ...representativeMonthly].map(r => clean(r.representante)).filter(Boolean))];
   if (!codes.length && !detail.some(r => r.variosRepresentantes)) return report;
   // Incluso sin códigos individuales, etiquetar los clientes con varios vendedores.
   // Solo consultar usuarios cuando un código no figure en el catálogo oficial.
@@ -237,6 +238,7 @@ export async function addRepresentativeNamesToCommercialReport(report, { db = po
     ...report,
     rows: detail.map(label),
     ...(Array.isArray(report.representativeRows) && { representativeRows: breakdown.map(label) }),
+    ...(Array.isArray(report.representativeMonthly) && { representativeMonthly: representativeMonthly.map(label) }),
     ...(Array.isArray(report.missingInvoices) && { missingInvoices: incidents.map(label) }),
   };
 }
@@ -569,7 +571,9 @@ const CATALOG = {
   principales: { title: 'Principales clientes', analyzes: 'Ranking de facturación por cliente dentro de la cartera y período seleccionado.', use: 'Identificar clientes relevantes y concentración comercial.' },
 };
 export const commercialReportCatalog = CATALOG;
-const safeCell = (value) => typeof value === 'string' && /^[\s\r\n]*[=+@\-\t]/.test(value) ? `'${value}` : value;
+// Preservar el texto del ERP, pero impedir fórmulas de hoja de cálculo incluso
+// si antes del signo vienen caracteres invisibles o controles Unicode.
+const safeCell = (value) => typeof value === 'string' && /^[\s\u200B-\u200D\u2060\uFEFF\u0000-\u001F\u007F]*[=+@\-]/u.test(value) ? `'${value}` : value;
 
 export async function createCommercialExcel(report, { xlsx } = {}) {
   const XLSX = xlsx || (await import('xlsx-js-style')).default;

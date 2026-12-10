@@ -1,3 +1,13 @@
+import { decodeJwtPayload } from '../utils/jwt.js';
+
+function sameSession(first, second) {
+    if (!first || !second) return false;
+    try {
+        const a = decodeJwtPayload(first), b = decodeJwtPayload(second);
+        return a.sid || b.sid ? Boolean(a.sid && a.sid === b.sid && a.id === b.id) : a.id === b.id;
+    } catch { return first === second; }
+}
+
 /**
  * Renueva credenciales y reintenta UN 401 por caducidad en peticiones a nuestra
  * propia API. Solo toca solicitudes que ya incluían Authorization: Bearer.
@@ -19,8 +29,11 @@ export function installAuthenticatedFetch(target, manager, apiBase = '') {
         if (!belongsToApi(url)) return original(input, init);
         const headers = new Headers(init.headers || input?.headers);
         if (!/^Bearer\s+/i.test(headers.get('Authorization') || '')) return original(input, init);
+        const requested = headers.get('Authorization').replace(/^Bearer\s+/i, '');
+        // Logout must send precisely the session that initiated it.
+        if (new URL(url, target.location.href).pathname === `${rootPath}/api/auth/logout`) return original(input, init);
         const token = await manager.ensureFreshToken();
-        if (!token) return original(input, init);
+        if (!token || !sameSession(requested, token)) return original(input, init);
         headers.set('Authorization', `Bearer ${token}`);
         const send = (authHeaders) => original(
             typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input,
@@ -29,7 +42,7 @@ export function installAuthenticatedFetch(target, manager, apiBase = '') {
         const response = await send(headers);
         if (response.status !== 401 || init.signal?.aborted) return response;
         const updated = await manager.refresh({ staleToken: token });
-        if (!updated || updated === token) return response;
+        if (!updated || updated === token || !sameSession(token, updated)) return response;
         headers.set('Authorization', `Bearer ${updated}`);
         return send(headers);
     };
@@ -48,7 +61,8 @@ export function installAuthenticatedAxios(axios, manager, apiBase = '', location
     const requestId = axios.interceptors.request.use(async (config) => {
         if (!isOwnApi(config) || !/^Bearer\s+/i.test(config.headers?.get?.('Authorization') || config.headers?.Authorization || '')) return config;
         const token = await manager.ensureFreshToken();
-        if (token) config.headers.set('Authorization', `Bearer ${token}`);
+        const requested = (config.headers?.get?.('Authorization') || config.headers?.Authorization).replace(/^Bearer\s+/i, '');
+        if (token && sameSession(requested, token)) config.headers.set('Authorization', `Bearer ${token}`);
         return config;
     });
     const responseId = axios.interceptors.response.use(undefined, async (error) => {
@@ -59,7 +73,7 @@ export function installAuthenticatedAxios(axios, manager, apiBase = '', location
         config.__cjmAuthRetried = true;
         const stale = authorization.replace(/^Bearer\s+/i, '');
         const token = await manager.refresh({ staleToken: stale });
-        if (!token || token === stale) throw error;
+        if (!token || token === stale || !sameSession(stale, token)) throw error;
         config.headers.set('Authorization', `Bearer ${token}`);
         return axios(config);
     });

@@ -1951,29 +1951,13 @@ export class IntrastatModel {
         mesIntrastat,
         facturasExistentes = [],
     }) {
-        if (!mesIntrastat) {
-            return [];
-        }
-
-        const [year, month] =
-            String(mesIntrastat)
-                .split('-')
-                .map(Number);
-
-        if (!year || !month) {
-            return [];
-        }
-
-        const fechaInicioSql =
-            `${year}-${String(month).padStart(2, '0')}-01`;
-
-        const fechaFinDate =
-            new Date(year, month, 1);
-
-        const fechaFinSql =
-            fechaFinDate
-                .toISOString()
-                .slice(0, 10);
+        // Se conserva la recuperación histórica de IVA 04 y el filtro
+        // opcional de facturas presentes en Excel. Solo se valida el mes
+        // para evitar SQL con fechas imposibles (p. ej. 2026-13).
+        const rangoMes = this.getRangoMesIntrastat(mesIntrastat);
+        if (!rangoMes) return [];
+        const fechaInicioSql = rangoMes.fechaInicio;
+        const fechaFinSql = rangoMes.fechaFin;
 
         const valores = [
             fechaInicioSql,

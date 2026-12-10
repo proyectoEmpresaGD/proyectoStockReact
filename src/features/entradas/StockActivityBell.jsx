@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Bell, CheckCheck, ArrowUpRight, PackageSearch, Volume2, VolumeX, MonitorSmartphone, RefreshCw, AlertCircle } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useStockActivity } from './StockActivityContext.jsx';
@@ -14,6 +14,9 @@ export default function StockActivityBell() {
     const [filter, setFilter] = useState('all');
     const [visibleCount, setVisibleCount] = useState(20);
     const wrapperRef = useRef(null);
+    const triggerRef = useRef(null);
+    const panelRef = useRef(null);
+    const panelId = useId();
     const location = useLocation();
     const [soundWarning, setSoundWarning] = useState(false);
     const [desktopWarning, setDesktopWarning] = useState(false);
@@ -33,9 +36,18 @@ export default function StockActivityBell() {
     const filteredNotices = filter === 'unread' ? notifications.filter((item) => !item.read) : notifications;
     const shownNotices = filteredNotices.slice(0, visibleCount);
     useEffect(() => {
-        if (!open) return undefined;
+        if (!open || !canView) return undefined;
+        panelRef.current?.focus();
         const close = (event) => {
-            if (event.key === 'Escape' || (event.type === 'pointerdown' && !wrapperRef.current?.contains(event.target))) setOpen(false);
+            if (event.key === 'Escape') {
+                if (wrapperRef.current?.contains(document.activeElement)) {
+                    event.preventDefault();
+                    triggerRef.current?.focus();
+                }
+                setOpen(false);
+            } else if (event.type === 'pointerdown' && !wrapperRef.current?.contains(event.target)) {
+                setOpen(false);
+            }
         };
         document.addEventListener('keydown', close);
         document.addEventListener('pointerdown', close);
@@ -43,7 +55,7 @@ export default function StockActivityBell() {
             document.removeEventListener('keydown', close);
             document.removeEventListener('pointerdown', close);
         };
-    }, [open]);
+    }, [open, canView]);
 
     if (!canView) return null;
 
@@ -51,6 +63,8 @@ export default function StockActivityBell() {
         <div ref={wrapperRef} className="relative">
             <button
                 type="button"
+                ref={triggerRef}
+                aria-controls={open ? panelId : undefined}
                 className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] text-[var(--cjm-text)] transition hover:border-[var(--cjm-primary-border)] hover:bg-[var(--cjm-surface-muted)]"
                 aria-label={`${t('Actividad de stock')}${unreadCount ? `, ${unreadCount} ${t('avisos sin leer')}` : ''}`}
                 title={t('Actividad de stock')}
@@ -66,7 +80,7 @@ export default function StockActivityBell() {
                 )}
             </button>
             {open && (
-                <section className="absolute right-0 top-14 z-[80] w-[min(26rem,calc(100vw-1.25rem))] overflow-hidden rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] shadow-2xl" role="dialog" aria-label={t('Actividad de stock')}>
+                <section id={panelId} ref={panelRef} tabIndex={-1} className="cjm-stock-activity-panel absolute right-0 top-14 z-[80] w-[min(26rem,calc(100vw-1.25rem))] overflow-y-auto rounded-2xl border border-[var(--cjm-border)] bg-[var(--cjm-surface)] shadow-2xl" role="dialog" aria-label={t('Actividad de stock')}>
                     <div className="flex items-start justify-between gap-3 border-b border-[var(--cjm-border)] px-4 py-4">
                         <div>
                             <p className="font-semibold app-text">{t('Actividad de stock')}</p>
@@ -105,9 +119,9 @@ export default function StockActivityBell() {
                     {error && <div className="flex items-center justify-between gap-2 border-b border-[var(--cjm-border)] px-4 py-2 text-xs text-amber-700" role="status"><span className="flex items-center gap-1"><AlertCircle size={14} /> {t('No se pudo actualizar Entradas; se conserva la última consulta correcta.')}</span><button type="button" onClick={() => refresh()} className="inline-flex items-center gap-1 font-semibold underline"><RefreshCw size={12} /> {t('Reintentar')}</button></div>}
                     {!error && lastUpdated && <p className="cjm-muted px-4 py-2 text-[11px]">{t('Última consulta')}: {lastUpdated.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</p>}
                     <div className="flex items-center justify-between gap-2 border-b border-[var(--cjm-border)] px-4 py-2">
-                        <div className="flex gap-1" role="group" aria-label="Filtrar avisos de entradas">
-                            <button type="button" onClick={() => { setFilter('all'); setVisibleCount(20); }} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${filter === 'all' ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)]' : 'cjm-muted'}`}>{t('Todos')} ({notifications.length})</button>
-                            <button type="button" onClick={() => { setFilter('unread'); setVisibleCount(20); }} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${filter === 'unread' ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)]' : 'cjm-muted'}`}>{t('Pendientes')} ({unreadCount})</button>
+                        <div className="flex gap-1" role="group" aria-label={t('Filtrar avisos de entradas')}>
+                            <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setVisibleCount(20); }} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${filter === 'all' ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)]' : 'cjm-muted'}`}>{t('Todos')} ({notifications.length})</button>
+                            <button type="button" aria-pressed={filter === 'unread'} onClick={() => { setFilter('unread'); setVisibleCount(20); }} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${filter === 'unread' ? 'bg-[var(--cjm-primary-soft)] text-[var(--cjm-primary-deep)]' : 'cjm-muted'}`}>{t('Pendientes')} ({unreadCount})</button>
                         </div>
                         <span className="cjm-muted text-[10px]">{t('Historial en este navegador')}</span>
                     </div>
@@ -127,7 +141,7 @@ export default function StockActivityBell() {
                             >
                                 <div className="flex items-center justify-between gap-3">
                                     <span className="text-sm font-semibold app-text">{item.codprodu}</span>
-                                    {!item.read && <span className="h-2 w-2 rounded-full bg-[var(--cjm-primary)]" aria-label="No leído" />}
+                                    {!item.read && <span className="h-2 w-2 rounded-full bg-[var(--cjm-primary)]" aria-label={t('No leído')} />}
                                 </div>
                                 <p className="cjm-muted mt-0.5 truncate text-xs">{item.desprodu}</p>
                                 <p className="mt-1 text-xs text-[var(--cjm-primary-deep)]">{t(item.kind === 'receipt' ? 'Albarán de compra detectado' : item.kind === 'new-reference' ? 'Referencia detectada' : 'Cantidad registrada aumentada')} · +{item.change.toLocaleString('es-ES', { maximumFractionDigits: 2 })}</p>

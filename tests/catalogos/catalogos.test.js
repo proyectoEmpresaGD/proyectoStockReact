@@ -35,9 +35,9 @@ test('obsoleto no se excluye y se indica por bandera S', () => {
 });
 test('cantidades de fabricación y recepción no se suman al disponible', () => {
   assert.match(CATALOGOS_QUERY, /SUM\(COALESCE\(s\.stockactual, 0\)\)/);
-  assert.match(CATALOGOS_QUERY, /SUM\(COALESCE\(sf\.canpenfabri, 0\)\)/);
+  assert.match(CATALOGOS_QUERY, /SUM\(COALESCE\(s\.canpenfabri, 0\)\)/);
   assert.match(CATALOGOS_QUERY, /SUM\(COALESCE\(s\.canpenrecib, 0\)\)/);
-  assert.match(CATALOGOS_QUERY, /s\.stockactual, f\.canpenfabri, s\.canpenservir, s\.canpenrecib/);
+  assert.match(CATALOGOS_QUERY, /s\.stockactual, s\.canpenfabri, s\.canpenservir, s\.canpenrecib/);
   assert.ok(!/stockactual\s*\+\s*canpenrecib/.test(CATALOGOS_QUERY));
 });
 test('stock únicamente del almacén 00 con existencia de registro explícita', () => {

@@ -1,11 +1,13 @@
-import TranslatedText from '../i18n/TranslatedText.jsx';
+import { useLanguage } from '../i18n/LanguageContext.jsx';
 import LocalizedElement from '../i18n/LocalizedElement.jsx';
-import React from 'react';
+import React, { useId } from 'react';
 import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 
 const PaginationControls = ({ currentPage, totalPages, handlePageChange }) => {
-    const safeTotalPages = Math.max(1, Number(totalPages) || 1);
-    const safeCurrentPage = Math.min(Math.max(1, Number(currentPage) || 1), safeTotalPages);
+    const { t } = useLanguage();
+    const selectId = useId();
+    const safeTotalPages = Math.max(1, Number.isSafeInteger(Number(totalPages)) ? Number(totalPages) : 1);
+    const safeCurrentPage = Math.min(Math.max(1, Number.isSafeInteger(Number(currentPage)) ? Number(currentPage) : 1), safeTotalPages);
 
     const windowSize = 5;
     const half = Math.floor(windowSize / 2);
@@ -25,12 +27,12 @@ const PaginationControls = ({ currentPage, totalPages, handlePageChange }) => {
     };
 
     const arrowClass = 'cjm-icon-button inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl disabled:cursor-not-allowed disabled:opacity-40';
-    const pageClass = 'inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl border px-3 text-sm font-semibold transition';
+    const pageClass = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-sm font-semibold transition';
 
     if (safeTotalPages <= 1) return null;
 
     return (
-        <LocalizedElement><nav className="mt-5 flex w-full items-center justify-center gap-2" aria-label="Paginación">
+        <LocalizedElement><nav className="cjm-pagination mt-5 flex w-full items-center justify-center gap-2" aria-label="Paginación">
             <LocalizedElement><button
                 type="button"
                 onClick={() => changePage(safeCurrentPage - 1)}
@@ -42,27 +44,28 @@ const PaginationControls = ({ currentPage, totalPages, handlePageChange }) => {
             </button></LocalizedElement>
 
             <div className="flex min-w-0 flex-1 items-center justify-center sm:hidden">
-                <label className="sr-only" htmlFor="cjm-mobile-page-select"><TranslatedText>Página actual</TranslatedText></label>
+                <label className="sr-only" htmlFor={selectId}>{t("Página actual")}</label>
                 <select
-                    id="cjm-mobile-page-select"
+                    id={selectId}
                     value={safeCurrentPage}
                     onChange={(event) => changePage(Number(event.target.value))}
                     className="cjm-input min-h-11 max-w-[190px] rounded-xl px-3 py-2 text-center text-sm font-semibold"
                 >
                     {Array.from({ length: safeTotalPages }, (_, index) => index + 1).map((page) => (
                         <option key={page} value={page}>
-                            Página {page} <TranslatedText>de</TranslatedText> {safeTotalPages}
+                            {t('Página {page} de {total}', { page, total: safeTotalPages })}
                         </option>
                     ))}
                 </select>
             </div>
 
-            <div className="hidden items-center justify-center gap-1.5 sm:flex">
+            <div className="hidden flex-wrap items-center justify-center gap-1.5 sm:flex">
                 {start > 1 && (
                     <>
                         <button
                             type="button"
                             onClick={() => changePage(1)}
+                            aria-label={t("Primera página")}
                             className={`${pageClass} border-[var(--cjm-border)] bg-[var(--cjm-surface)] text-[var(--cjm-text)] hover:bg-[var(--cjm-surface-muted)]`}
                         >
                             1
@@ -78,10 +81,11 @@ const PaginationControls = ({ currentPage, totalPages, handlePageChange }) => {
                             type="button"
                             key={page}
                             onClick={() => changePage(page)}
+                            aria-label={t('Página {page} de {total}', { page, total: safeTotalPages })}
                             aria-current={active ? 'page' : undefined}
                             className={`${pageClass} ${
                                 active
-                                    ? 'border-transparent bg-[#536f93] text-white'
+                                    ? 'cjm-pagination-active'
                                     : 'border-[var(--cjm-border)] bg-[var(--cjm-surface)] text-[var(--cjm-text)] hover:bg-[var(--cjm-surface-muted)]'
                             }`}
                         >
@@ -96,6 +100,7 @@ const PaginationControls = ({ currentPage, totalPages, handlePageChange }) => {
                         <button
                             type="button"
                             onClick={() => changePage(safeTotalPages)}
+                            aria-label={t("Última página")}
                             className={`${pageClass} border-[var(--cjm-border)] bg-[var(--cjm-surface)] text-[var(--cjm-text)] hover:bg-[var(--cjm-surface-muted)]`}
                         >
                             {safeTotalPages}

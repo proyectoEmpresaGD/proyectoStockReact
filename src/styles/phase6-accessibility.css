@@ -1,0 +1,89 @@
+/* APP STOCK · Fase 6 · Calidad transversal (zonas autenticadas).
+ * No afecta a etiquetas imprimibles, modal de login ni a los datos.
+ */
+.cjm-design-2026 .cjm-app-scroll {
+  min-width: 0;
+  overscroll-behavior-y: contain;
+}
+@supports (height: 100dvh) {
+  .cjm-design-2026 .cjm-app-scroll { height: 100dvh; }
+}
+.cjm-design-2026 main,
+.cjm-design-2026 .cjm-panel,
+.cjm-design-2026 .cjm-card,
+.cjm-design-2026 .cjm-page-header { min-width: 0; }
+
+/* La opción de saltar al contenido no cambia la ruta del HashRouter. */
+.cjm-design-2026 .cjm-skip-link {
+  position: fixed;
+  z-index: 1200;
+  left: .75rem;
+  top: .75rem;
+  transform: translateY(-180%);
+  border: 2px solid var(--cjm-primary-deep);
+  border-radius: .75rem;
+  padding: .65rem 1rem;
+  background: var(--cjm-surface);
+  color: var(--cjm-text);
+  font-weight: 700;
+  box-shadow: var(--cjm-shadow);
+}
+.cjm-design-2026 .cjm-skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 3px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 #main-content:focus { outline: none; }
+.cjm-design-2026 :is(.cjm-page-title, .cjm-page-description) {
+  overflow-wrap: anywhere;
+}
+.cjm-design-2026 :is(.cjm-nav-link, .cjm-nav-section) {
+  min-height: 44px;
+}
+.cjm-design-2026 [hidden] { display: none !important; }
+
+@media (max-width: 639px) {
+  .cjm-design-2026 .cjm-page-actions { min-width: 0; }
+  .cjm-design-2026 .cjm-page-actions :is(button, a) {
+    max-width: 100%;
+    min-height: 44px;
+  }
+  .cjm-design-2026 .cjm-header { gap: .25rem; }
+  .cjm-design-2026 .cjm-header-profile { min-width: 44px; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cjm-design-2026 .cjm-skip-link,
+  .cjm-design-2026 .cjm-sidebar { transition: none; }
+}
+
+/* Fase 4G: espacio visible bajo la cabecera fija y panel de actividad. */
+@media screen {
+  .cjm-design-2026 .cjm-app-scroll { scroll-padding-block-start: 5.5rem; }
+  .cjm-design-2026 .cjm-stock-activity-panel {
+    max-height: calc(100vh - 6rem);
+    max-height: calc(100dvh - 6rem);
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  .cjm-design-2026 .cjm-stock-activity-panel:focus-visible {
+    outline: 2px solid var(--cjm-focus);
+    outline-offset: -2px;
+  }
+}
+@media screen and (max-width: 767px) {
+  .cjm-design-2026 .cjm-stock-activity-panel {
+    position: fixed;
+    inset-inline: .5rem;
+    top: 5rem;
+    width: auto;
+    max-width: none;
+  }
+  .cjm-design-2026 .cjm-query-message { min-width: 0; overflow-wrap: anywhere; }
+  .cjm-design-2026 .cjm-page-actions > :is(button, a) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cjm-design-2026 .cjm-page-loader-spinner { animation: none; }
+}

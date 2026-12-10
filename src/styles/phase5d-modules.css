@@ -1,0 +1,143 @@
+/* APP STOCK · Fase 5, integración IV: módulos auxiliares (2026-12-01).
+ * A editorial / B operativo. Solo estilos dentro de estas cuatro páginas:
+ * control de compra, Intrastat, verificador PDF y Mi perfil.
+ * No se modifican colores semánticos de alertas, riesgos, estados ni datos de stock.
+ */
+.cjm-design-2026 :is(.cjm-phase5d-lowstock, .cjm-phase5d-intrastat, .cjm-phase5d-verify, .cjm-phase5d-profile) {
+  min-width: 0;
+}
+.cjm-design-2026 :is(.cjm-phase5d-lowstock, .cjm-phase5d-intrastat, .cjm-phase5d-verify, .cjm-phase5d-profile) :is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 :is(.cjm-phase5d-lowstock, .cjm-phase5d-intrastat, .cjm-phase5d-verify, .cjm-phase5d-profile) :is(.cjm-primary-button, .cjm-ghost-button, .cjm-danger-button) {
+  min-height: 44px;
+}
+.cjm-design-2026 :is(.cjm-phase5d-intrastat, .cjm-phase5d-verify, .cjm-phase5d-profile) :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Compras/stock: paneles neutrales y controles legibles con tema oscuro.
+   Los indicadores de riesgo (rojo, amarillo, verde) no se sobrescriben. */
+.cjm-design-2026 .cjm-phase5d-lowstock .cjm-table-shell {
+  border-radius: 16px;
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5d-lowstock :is(.cjm-table, .tabular-nums) {
+  font-variant-numeric: tabular-nums;
+}
+.cjm-design-2026 .cjm-phase5d-lowstock :is(.bg-white, .bg-slate-50) {
+  background-color: var(--cjm-surface);
+}
+.cjm-design-2026 .cjm-phase5d-lowstock :is(.border-slate-200, .border-slate-300) {
+  border-color: var(--cjm-border);
+}
+.cjm-design-2026 .cjm-phase5d-lowstock :is(.text-slate-900, .text-slate-800, .text-slate-700) {
+  color: var(--cjm-text);
+}
+.cjm-design-2026 .cjm-phase5d-lowstock :is(.text-slate-600, .text-slate-500) {
+  color: var(--cjm-muted);
+}
+.cjm-design-2026 .cjm-phase5d-lowstock :is(input:not([type='checkbox']):not([type='radio']), select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.cjm-design-2026 .cjm-phase5d-lowstock fieldset button[aria-pressed='true'],
+.cjm-design-2026 .cjm-phase5d-lowstock div.overflow-x-auto > button[aria-pressed='true'] {
+  background-color: var(--cjm-primary-deep);
+  color: var(--cjm-surface);
+  box-shadow: inset 0 0 0 1px var(--cjm-primary);
+}
+.cjm-design-2026 .cjm-phase5d-lowstock fieldset button,
+.cjm-design-2026 .cjm-phase5d-lowstock div.overflow-x-auto > button {
+  min-height: 44px;
+}
+.cjm-design-2026 .cjm-phase5d-lowstock .cjm-table-scroller { max-width: 100%; }
+:root[data-theme='dark'] .cjm-design-2026 .cjm-phase5d-lowstock .bg-white\/80 {
+  background-color: var(--cjm-surface-muted);
+}
+:root[data-theme='dark'] .cjm-design-2026 .cjm-phase5d-lowstock .bg-slate-50 {
+  background-color: var(--cjm-surface-muted);
+}
+
+/* Intrastat: dos opciones de declaración y formularios, manteniendo las
+   tablas y avisos de IVA y descuadre con sus colores semánticos. */
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-segmented {
+  border-color: var(--cjm-border);
+  background: var(--cjm-surface-muted);
+  border-radius: 14px;
+  padding: 4px;
+}
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-segmented button {
+  min-height: 44px;
+  border-radius: 10px;
+  color: var(--cjm-muted);
+}
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-segmented button[aria-pressed='true'] {
+  color: var(--cjm-surface);
+  background: var(--cjm-primary-deep);
+  font-weight: 700;
+}
+.cjm-design-2026 .cjm-phase5d-intrastat input[type='file'] {
+  min-width: 0;
+  max-width: 100%;
+}
+.cjm-design-2026 .cjm-phase5d-intrastat .cjm-table-scroller {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.cjm-design-2026 .cjm-phase5d-intrastat :is(.cjm-data-card, .cjm-card) { min-width: 0; }
+
+/* PDF: objetivo táctil, estado de carga y hashes legibles en tarjetas. */
+.cjm-design-2026 .cjm-phase5d-verify .cjm-dropzone {
+  min-width: 0;
+  border-radius: 18px;
+  border-color: var(--cjm-border);
+  background: var(--cjm-surface-muted);
+}
+.cjm-design-2026 .cjm-phase5d-verify .cjm-dropzone:focus-visible,
+.cjm-design-2026 .cjm-phase5d-verify .cjm-dropzone:focus-within {
+  outline: 2px solid var(--cjm-primary);
+  outline-offset: 3px;
+}
+.cjm-design-2026 .cjm-phase5d-verify .cjm-table-scroller { max-width: 100%; }
+.cjm-design-2026 .cjm-phase5d-verify :is(.break-all, .font-mono) {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.cjm-design-2026 .cjm-phase5d-verify .cjm-ghost-button { min-height: 44px; }
+.cjm-design-2026 .cjm-phase5d-verify .cjm-metric-card { min-width: 0; }
+
+/* Perfil: evitar que correos largos recorten tarjetas o preferencias. */
+.cjm-design-2026 .cjm-phase5d-profile :is(.cjm-data-card, .cjm-card, .cjm-hero) { min-width: 0; }
+.cjm-design-2026 .cjm-phase5d-profile .cjm-data-card .app-text {
+  overflow-wrap: anywhere;
+}
+.cjm-design-2026 .cjm-phase5d-profile input[type='radio']:focus-visible {
+  outline-offset: 4px;
+}
+.cjm-design-2026 .cjm-phase5d-profile .cjm-modal {
+  max-width: min(36rem, calc(100vw - 2rem));
+}
+
+@media (max-width: 767px) {
+  .cjm-design-2026 .cjm-phase5d-lowstock :is(.cjm-table-shell, .cjm-card) { min-width: 0; }
+  .cjm-design-2026 .cjm-phase5d-lowstock nav[aria-label] { gap: .75rem; }
+  .cjm-design-2026 .cjm-phase5d-lowstock nav[aria-label] > div { flex-wrap: wrap; }
+  .cjm-design-2026 .cjm-phase5d-intrastat .cjm-segmented button { min-height: 48px; }
+  .cjm-design-2026 .cjm-phase5d-verify .cjm-dropzone { padding: 1rem; }
+  .cjm-design-2026 .cjm-phase5d-verify .cjm-metric-card { padding: .9rem; }
+  .cjm-design-2026 .cjm-phase5d-profile .cjm-modal-footer button { width: 100%; }
+}
+@media (max-width: 390px) {
+  .cjm-design-2026 .cjm-phase5d-intrastat :is(.rounded-3xl, .cjm-card),
+  .cjm-design-2026 .cjm-phase5d-verify :is(.rounded-3xl, .cjm-card),
+  .cjm-design-2026 .cjm-phase5d-profile :is(.rounded-3xl, .cjm-card) { border-radius: 14px; }
+  .cjm-design-2026 .cjm-phase5d-lowstock fieldset button { padding-inline: .6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cjm-design-2026 :is(.cjm-phase5d-lowstock, .cjm-phase5d-intrastat, .cjm-phase5d-verify, .cjm-phase5d-profile) button {
+    transition-duration: 0s;
+  }
+}

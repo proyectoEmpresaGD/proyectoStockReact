@@ -79,7 +79,7 @@ export class ClienteController {
             // la latencia sin alterar los filtros ni la respuesta del API.
             const filters = { codpais, codprovi, query, status, codclien, codrepres };
             const [clientes, totalClientes] = await Promise.all([
-                ClienteModel.getAll({ ...filters, offset, limit: safeLimit }),
+                ClienteModel.getAll({ ...filters, offset, limit: safeLimit, canViewHInvoices: canViewClientHInvoices(req.user) }),
                 ClienteModel.getCount(filters),
             ]);
 

@@ -144,7 +144,13 @@ test('producto más vendido conserva cantidad e importe y bloquea cabeceras ambi
     {pais:'ES',articulo:'TELA-02',marca:'ARE',descripcion:'Tapicería',unidades:-10,importe:-90,lineas:1,cabeceras_ambiguas:1,incompletas:0},
   ],{...filters,type:'articulos_pais'});
   assert.equal(r.summary.importeLineas,1410);
-  assert.equal(r.charts.length,1);
+  assert.equal(r.charts.length,2);
+  assert.deepEqual(Array.from(r.charts, item => item.value), [1500,-90]); // El test original ordenaba por importe.
+  const byQuantity=service.prepareProductsReport([
+    {pais:'ES',articulo:'TELA-01',marca:'ARE',unidades:125,importe:1500,lineas:3},
+    {pais:'ES',articulo:'TELA-02',marca:'ARE',unidades:-10,importe:-90,lineas:1},
+  ],{...filters,type:'articulos_pais',orden:'cantidad'});
+  assert.deepEqual(Array.from(byQuantity.charts,item=>item.value),[125,-10]);
   assert.equal(r.rows[0].unidades,125);
   assert.throws(()=>service.prepareProductsReport([{articulo:'X',marca:'ARE',incompletas:0,cabeceras_ambiguas:2,unidades:1,importe:1}],filters),e=>e.code==='COMMERCIAL_JOIN_AMBIGUOUS');
   assert.throws(()=>service.prepareProductsReport([{articulo:'X',marca:'ARE',incompletas:1,cabeceras_ambiguas:1,unidades:1,importe:1}],filters),e=>e.code==='COMMERCIAL_MISSING_AMOUNTS');
@@ -184,7 +190,7 @@ test('el Excel territorial entrega datos, guía y barras sin modificar cifras',a
   assert.match(sheets.Resumen.B7.z, /"%"/); // El porcentaje del resumen se ve como porcentaje, no importe.
   assert.equal(sheets.Detalle.A3.v, 'País / Provincia');
   assert.equal(sheets.Detalle.E3.v, 'Cambio');
-  assert.equal(sheets['Por representante'], undefined); // Sin equipo no duplicar el informe.
+  assert.ok(sheets['Por representante']); // Los indicadores de inactividad son útiles también con un solo representante.
 });
 
 test('ordenar artículos por cantidad es explícito, nunca cambia los importes',()=>{
@@ -559,7 +565,7 @@ test('Excel de provincia seleccionada presenta provincia, clientes y gráficos m
   assert.equal(sheets.Resumen.B4.v,1);
   assert.equal(sheets.Detalle.A4.v,'Empresa Madrid');
   assert.equal(sheets['Gráfico mensual'], undefined);
-  assert.equal(sheets['Por representante'],undefined);
+  assert.ok(sheets['Por representante']);
   assert.equal(sheets['Evolución mensual'].B5.v,80);
 });
 
@@ -653,7 +659,7 @@ test('Excel geográfico añade hoja con facturas sin importe, representante y ad
   assert.equal(sheets['Facturas sin importe'].D4.v,'Cliente Ejemplo');
   assert.equal(sheets['Facturas sin importe'].F4.v,'NAVARRO GONZALEZ GEMA');
   assert.equal(sheets['Facturas sin importe'].I4.v,'325');
-  assert.equal(sheets['Por representante'],undefined); // Incidencias se identifican en su hoja dedicada.
+  assert.ok(sheets['Por representante']); // Incidencias se identifican en su hoja dedicada.
 });
 
 
@@ -857,10 +863,11 @@ test('artículos acotan claves por fechas y permisos antes de contar cabeceras h
   assert.match(q.sql,/COUNT\(\*\) OVER \(PARTITION BY/);
 });
 
- test('ranking por cantidad positiva, no por importe ni devoluciones absolutas',()=>{
+ test('ranking de cantidades incluye rectificativas con signo, sin alterar los importes',()=>{
   const rows=[{articulo:'A',pais:'FR',marcaNombre:'Arena',unidades:5,importe:900},{articulo:'B',pais:'DE',marcaNombre:'Arena',unidades:20,importe:1},{articulo:'C',pais:'FR',unidades:-99,importe:-999}];
   const ranked=commercialReportChartItems({filters:{type:'articulos_pais',orden:'cantidad'},rows});
-  assert.deepEqual(ranked.map(r=>r.value),[20,5]); assert.match(ranked[0].label,/B.*DE/);
+  assert.deepEqual(ranked.map(r=>r.value),[-99,20,5]); assert.match(ranked[1].label,/B.*DE/);
+  assert.equal(rows[2].importe,-999);
 });
 
 test('esquema de artículos por cantidad no exige campos monetarios',async()=>{
@@ -891,4 +898,276 @@ test('solo cinco marcas normalizadas llegan al resumen y detalle de ambos inform
     assert.equal(report.brandRows.length,5);
     assert.throws(()=>service.prepareProductsReport([{...rows[6],marcas_ambiguas:2}],{...filters,type,orden:'cantidad'}), e=>e.code==='COMMERCIAL_BRAND_AMBIGUOUS');
   }
+});
+
+
+test('clientes inactivos: presencia de factura (no importe), dos períodos y vendedor autorizado', () => {
+  const sql = service.buildCommercialGeographyQuery(u, filters).sql;
+  assert.match(sql, /COUNT\(DISTINCT c\.codigo\) FILTER \(WHERE c\.en_cartera\)/);
+  assert.match(sql, /AND f\.fecha::date BETWEEN \$1::date AND \$2::date/);
+  assert.match(sql, /AND f\.fecha::date BETWEEN \$3::date AND \$4::date/);
+  assert.match(sql, /AND f\.codclien IS NOT NULL\)\)::int clientes_sin_ambos/);
+  assert.match(sql, /f\.representante_factura = c\.representante/);
+  assert.match(sql, /AND \(\$5::boolean OR/);
+  const data = [
+    monthlyRow({ pais:'FR', representante:'07', clientes_cartera:5, clientes_actual:2,
+      clientes_sin_actual:3, clientes_sin_anterior:2, clientes_sin_ambos:1,
+      documentos_actual:3, actual:100, anterior:90 }, {'01':100}, {'01':90}),
+    monthlyRow({ pais:'FR', representante:'09', clientes_cartera:0, clientes_actual:1,
+      clientes_sin_actual:0, clientes_sin_anterior:0, clientes_sin_ambos:0,
+      documentos_actual:1, actual:-25, anterior:0 }, {'01':-25}, {}),
+  ];
+  const report = service.prepareGeographyReport(data, filters);
+  assert.equal(report.summary.clientesCartera, 5);
+  assert.equal(report.summary.clientesSinFacturacionActual, 3);
+  assert.equal(report.summary.clientesSinFacturacionAnterior, 2);
+  assert.equal(report.summary.clientesSinFacturacionAmbos, 1);
+  assert.equal(report.summary.clientesConFacturasActual, 2); // 5 en cartera - 3 sin facturas
+  assert.equal(report.summary.clientesConFacturasAnterior, 3); // 5 en cartera - 2 sin facturas
+  assert.equal(report.summary.facturacionActual,75);
+  assert.equal(report.representativeRows.find(r=>r.representante==='07').clientesConActual,2);
+  assert.equal(report.representativeRows.find(r=>r.representante==='07').clientesConAnterior,3);
+  assert.equal(report.representativeRows.find(r=>r.representante==='09').clientesConActual,0);
+  assert.equal(report.representativeRows.find(r=>r.representante==='09').clientesSinActual,0);
+  assert.equal(report.representativeMonthly.find(r=>r.representante==='09').monthly[0].actual,-25);
+});
+
+test('evolución por representante suma territorios sin duplicar importes ni perder meses',()=>{
+  const data = [
+    monthlyRow({pais:'FR',representante:'07',actual:70,anterior:40,clientes_cartera:2,
+      clientes_sin_actual:1,clientes_sin_anterior:0,clientes_sin_ambos:0},{'01':50,'03':20},{'01':40}),
+    monthlyRow({pais:'PT',representante:'07',actual:30,anterior:-10,clientes_cartera:1,
+      clientes_sin_actual:0,clientes_sin_anterior:1,clientes_sin_ambos:0},{'02':30},{'02':-10}),
+    monthlyRow({pais:'FR',representante:'09',actual:200,anterior:80,clientes_cartera:2,
+      clientes_sin_actual:1,clientes_sin_anterior:2,clientes_sin_ambos:1},{'03':200},{'01':80}),
+  ];
+  const report = service.prepareGeographyReport(data, filters);
+  assert.equal(report.summary.facturacionActual,300);
+  assert.equal(report.representativeMonthly.length,2);
+  const rep07=report.representativeMonthly.find(r=>r.representante==='07');
+  assert.equal(rep07.actual,100);
+  assert.equal(rep07.anterior,30);
+  assert.deepEqual(Array.from(rep07.monthly.slice(0,3).map(m=>m.actual)),[50,30,20]);
+  assert.equal(rep07.monthly.reduce((sum,m)=>sum+m.actual,0),100);
+  assert.equal(report.representativeMonthly.reduce((sum,r)=>sum+r.actual,0),report.summary.facturacionActual);
+  assert.equal(report.summary.clientesSinFacturacionActual,2);
+  const tampered=[...data]; tampered[0]={...tampered[0],mes_actual_01:51};
+  assert.throws(()=>service.summarizeRepresentativeMonths(tampered,filters),e=>e.code==='COMMERCIAL_MONTH_TOTAL_MISMATCH');
+});
+
+test('detalle de país solo identifica clientes inactivos en su propia cartera, no a compradores históricos',()=>{
+  const selected={...filters,type:'paises',pais:'FR'};
+  const report=service.prepareGeographyReport([
+    monthlyRow({pais:'FR',codigo:'A',cliente:'Sin pedidos',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:1,clientes_sin_anterior:1,clientes_sin_ambos:1,actual:0,anterior:0,documentos_actual:0},{},{}),
+    monthlyRow({pais:'FR',codigo:'B',cliente:'Solo año anterior',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:1,clientes_sin_anterior:0,clientes_sin_ambos:0,actual:0,anterior:90,documentos_actual:0,documentos_anterior:1},{},{'01':90}),
+    monthlyRow({pais:'FR',codigo:'C',cliente:'Abono importe cero',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:0,clientes_sin_anterior:1,clientes_sin_ambos:0,actual:0,anterior:0,documentos_actual:1},{},{}),
+    monthlyRow({pais:'FR',codigo:'D',cliente:'Venta histórica ajena',representante:'09',clientes_cartera:0,
+      clientes_sin_actual:0,clientes_sin_anterior:0,clientes_sin_ambos:0,actual:20,anterior:0,documentos_actual:1},{'01':20},{}),
+  ],selected);
+  assert.equal(report.summary.clientesCartera,3);
+  assert.equal(report.summary.clientesSinFacturacionActual,2);
+  assert.equal(report.summary.clientesSinFacturacionAnterior,2);
+  assert.equal(report.summary.clientesSinFacturacionAmbos,1);
+  assert.equal(report.summary.clientesConFacturasActual,1);
+  assert.equal(report.summary.clientesConFacturasAnterior,1);
+  assert.deepEqual(Array.from(report.portfolioClients.filter(c=>c.clientesConActual).map(c=>c.codigo)),['C']);
+  assert.deepEqual(Array.from(report.portfolioClients.filter(c=>c.clientesConAnterior).map(c=>c.codigo)),['B']);
+  assert.deepEqual(Array.from(report.portfolioClients.filter(c=>c.clientesSinAmbos).map(c=>c.codigo)),['A']);
+  // D factura históricamente para otro vendedor, pero no pertenece a esta cartera.
+  assert.equal(report.portfolioClients.some(c=>c.codigo==='D'),false);
+  // Los detalles antiguos siguen disponibles para no romper consumidores existentes.
+  assert.deepEqual(Array.from(report.inactiveClients.filter(c=>c.clientesSinActual).map(c=>c.codigo)).sort(),['A','B']);
+  assert.deepEqual(Array.from(report.inactiveClients.filter(c=>c.clientesSinAmbos).map(c=>c.codigo)),['A']);
+  assert.equal(report.inactiveClients.some(c=>c.codigo==='D'),false);
+});
+
+test('el Excel territorial incluye contadores y evolución mensual por representante sin cambiar hojas anteriores', async()=>{
+  const sheets={};
+  const xlsx={utils:{
+    book_new:()=>({SheetNames:[],Sheets:{}}),
+    encode_col:i=>String.fromCharCode(i+65),
+    encode_cell:({r,c})=>`${String.fromCharCode(c+65)}${r+1}`,
+    aoa_to_sheet:values=>{const sh={};values.forEach((row,r)=>row.forEach((v,c)=>{sh[`${String.fromCharCode(c+65)}${r+1}`]={v,t:typeof v==='number'?'n':'s'};}));return sh;},
+    book_append_sheet:(wb,sh,name)=>{sheets[name]=sh;wb.SheetNames.push(name);wb.Sheets[name]=sh;},
+  },write:wb=>Buffer.from(JSON.stringify(wb))};
+  const report=service.prepareGeographyReport([
+    monthlyRow({pais:'FR',representante:'07',actual:45,anterior:30,clientes_cartera:5,
+      clientes_sin_actual:3,clientes_sin_anterior:4,clientes_sin_ambos:2,documentos_actual:1},{'01':45},{'01':30}),
+  ],filters);
+  await service.createCommercialGeoExcel({...report,filters},{xlsx});
+  assert.equal(sheets['Por representante'].D3.v,`Con facturas ${filters.from.slice(0,4)}`);
+  assert.equal(sheets['Por representante'].E3.v,`Con facturas ${filters.prevFrom.slice(0,4)}`);
+  assert.equal(sheets['Por representante'].D4.v,2);
+  assert.equal(sheets['Por representante'].E4.v,1);
+  assert.equal(sheets['Por representante'].F4.v,2);
+  assert.equal(sheets['Por representante'].G4.v,45);
+  assert.equal(sheets['Evolución representantes'].B4.v,'Enero');
+  assert.equal(sheets['Evolución representantes'].C4.v,45);
+  assert.equal(sheets.Resumen.B5.v,45);
+  assert.equal(sheets.Resumen.B7.v,50); // Variación permanece en su posición histórica.
+});
+
+
+test('la interfaz y el PDF presentan dos contadores positivos y uno sin actividad en ambos años', () => {
+  const frontend = fs.readFileSync(new URL('../../src/pages/InformesComercialesPage.jsx', import.meta.url), 'utf8');
+  const pdf = fs.readFileSync(new URL('../services/commercialReportPdf.js', import.meta.url), 'utf8');
+  const route = fs.readFileSync(new URL('../routes/commercialReports.js', import.meta.url), 'utf8');
+  assert.match(frontend, /r\.clientesConActual,'actual'/);
+  assert.match(frontend, /r\.clientesConAnterior,'anterior'/);
+  assert.match(frontend, /r\.clientesSinAmbos,'ambos'/);
+  assert.match(frontend, /report\?\.portfolioClients/);
+  assert.match(route, /portfolioClients: report\.portfolioClients \|\| \[\]/);
+  assert.match(pdf, /'clientesConFacturasActual','clientesConFacturasAnterior','clientesSinFacturacionAmbos'/);
+});
+
+test('la actividad comercial de la cartera se calcula por facturas aunque el importe sea cero o un abono', () => {
+  const selected = {...filters, pais: 'FR'};
+  const report = service.prepareGeographyReport([
+    monthlyRow({pais:'FR',codigo:'Q',cliente:'Cero facturado',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:0,clientes_sin_anterior:1,clientes_sin_ambos:0,
+      documentos_actual:1,actual:0,anterior:0},{},{}),
+    monthlyRow({pais:'FR',codigo:'R',cliente:'Abono',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:0,clientes_sin_anterior:0,clientes_sin_ambos:0,
+      documentos_actual:1,documentos_anterior:1,actual:-25,anterior:-15},{'01':-25},{'01':-15}),
+    monthlyRow({pais:'FR',codigo:'S',cliente:'Sin actividad',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:1,clientes_sin_anterior:1,clientes_sin_ambos:1,
+      documentos_actual:0,actual:0,anterior:0},{},{}),
+  ], selected);
+  assert.equal(report.summary.clientesCartera,3);
+  assert.equal(report.summary.clientesConFacturasActual,2);
+  assert.equal(report.summary.clientesConFacturasAnterior,1);
+  assert.equal(report.summary.clientesSinFacturacionAmbos,1);
+  assert.deepEqual(report.portfolioClients.filter(r=>r.clientesConActual).map(r=>r.codigo).sort(),['Q','R']);
+  assert.deepEqual(report.portfolioClients.filter(r=>r.clientesConAnterior).map(r=>r.codigo),['R']);
+  assert.deepEqual(report.portfolioClients.filter(r=>r.clientesSinAmbos).map(r=>r.codigo),['S']);
+  assert.equal(report.summary.facturacionActual,-25);
+  assert.equal(report.summary.facturacionAnterior,-15);
+});
+
+
+test('Excel: los contadores del detalle territorial coinciden con la hoja de actividad de cartera', async () => {
+  const sheets = {};
+  const xlsx = {utils: {
+    book_new: () => ({SheetNames:[],Sheets:{}}),
+    encode_col: i => String.fromCharCode(65+i),
+    encode_cell: ({r,c}) => `${String.fromCharCode(65+c)}${r+1}`,
+    aoa_to_sheet: values => {
+      const sh={}; values.forEach((row,r)=>row.forEach((v,c)=>{
+        sh[`${String.fromCharCode(65+c)}${r+1}`]={v,t:typeof v==='number'?'n':'s'};
+      })); return sh;
+    },
+    book_append_sheet: (wb,sh,name) => {sheets[name]=sh;wb.SheetNames.push(name);wb.Sheets[name]=sh;},
+  },write:wb=>Buffer.from(JSON.stringify(wb))};
+  const selected = {...filters, pais:'FR'};
+  const report = service.prepareGeographyReport([
+    monthlyRow({pais:'FR',codigo:'A',cliente:'Cliente activo actual',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:0,clientes_sin_anterior:1,clientes_sin_ambos:0,
+      documentos_actual:1,actual:0,anterior:0},{},{}),
+    monthlyRow({pais:'FR',codigo:'B',cliente:'Cliente activo anterior',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:1,clientes_sin_anterior:0,clientes_sin_ambos:0,
+      documentos_actual:0,documentos_anterior:1,actual:0,anterior:12},{},{'01':12}),
+    monthlyRow({pais:'FR',codigo:'C',cliente:'Cliente sin facturas',representante:'07',clientes_cartera:1,
+      clientes_sin_actual:1,clientes_sin_anterior:1,clientes_sin_ambos:1,
+      documentos_actual:0,actual:0,anterior:0},{},{}),
+  ],selected);
+  await service.createCommercialGeoExcel({...report,filters:selected},{xlsx});
+  assert.equal(sheets['Por representante'].D4.v,1);
+  assert.equal(sheets['Por representante'].E4.v,1);
+  assert.equal(sheets['Por representante'].F4.v,1);
+  assert.ok(sheets['Actividad clientes']);
+  assert.equal(sheets['Actividad clientes'].D3.v,'Con facturas 2026');
+  assert.equal(sheets['Actividad clientes'].E3.v,'Con facturas 2025');
+  const activity = [4,5,6].map(r => ({
+    codigo:sheets['Actividad clientes'][`B${r}`].v,
+    actual:sheets['Actividad clientes'][`D${r}`].v,
+    anterior:sheets['Actividad clientes'][`E${r}`].v,
+    sinAmbos:sheets['Actividad clientes'][`F${r}`].v,
+  }));
+  assert.deepEqual(activity, [
+    {codigo:'A',actual:1,anterior:0,sinAmbos:0},
+    {codigo:'B',actual:0,anterior:1,sinAmbos:0},
+    {codigo:'C',actual:0,anterior:0,sinAmbos:1},
+  ]);
+  // Exportaciones anteriores continúan disponibles sin perder detalle.
+  assert.ok(sheets['Clientes sin facturas']);
+  assert.equal(report.summary.facturacionActual,0);
+  assert.equal(report.summary.facturacionAnterior,12);
+});
+
+test('sin país elegido no se publica la relación identificada de clientes, aunque el contador sí se ofrece', () => {
+  const report=service.prepareGeographyReport([monthlyRow({pais:'FR',representante:'07',clientes_cartera:2,
+    clientes_sin_actual:1,clientes_sin_anterior:2,clientes_sin_ambos:1,actual:0,anterior:0},{},{})],filters);
+  assert.equal(report.representativeRows[0].clientesConActual,1);
+  assert.equal(report.representativeRows[0].clientesConAnterior,0);
+  assert.equal(report.representativeRows[0].clientesSinAmbos,1);
+  assert.equal(report.summary.clientesConFacturasActual,1);
+  assert.equal(report.summary.clientesConFacturasAnterior,0);
+  assert.equal(Object.hasOwn(report,'portfolioClients'),false);
+});
+
+test('fase 9: no exportar actividad imposible o fraccionaria de una cartera', () => {
+  const impossible = [
+    [3, 4, 1, 0], // Más clientes sin facturas que cartera.
+    [3, 2, 1, 2], // Sin facturas en ambos no puede exceder al menor período.
+    [4, 3, 3, 1], // Por inclusión-exclusión deben coincidir al menos 2 clientes.
+    [3, 0.5, 1, 0], // El número de clientes siempre es entero.
+    [0, 0, 0, -1], // Tampoco pueden existir conteos negativos.
+  ];
+  for (const [cartera, actual, anterior, ambos] of impossible) {
+    assert.throws(() => service.prepareGeographyReport([{
+      pais:'FR', representante:'07', actual:0, anterior:0,
+      clientes_cartera:cartera, clientes_sin_actual:actual,
+      clientes_sin_anterior:anterior, clientes_sin_ambos:ambos,
+    }], filters), e => e.code === 'COMMERCIAL_ACTIVITY_INCONSISTENT');
+  }
+});
+
+test('fase 9: actividad y cartera concilian para todas las combinaciones de cuatro clientes', () => {
+  for (let combinations = 0; combinations < 256; combinations++) {
+    const states = Array.from({ length:4 }, (_,index) => (combinations >> (index*2)) & 3);
+    const current = states.filter(state => (state & 1) !== 0).length;
+    const previous = states.filter(state => (state & 2) !== 0).length;
+    const neither = states.filter(state => state === 0).length;
+    const report = service.prepareGeographyReport([{
+      pais:'FR',representante:'07',clientes_cartera:4,
+      clientes_sin_actual:4-current,clientes_sin_anterior:4-previous,
+      clientes_sin_ambos:neither,actual:0,anterior:0,
+    }], filters);
+    assert.equal(report.summary.clientesConFacturasActual, current);
+    assert.equal(report.summary.clientesConFacturasAnterior, previous);
+    assert.equal(report.summary.clientesSinFacturacionAmbos, neither);
+    assert.equal(report.summary.clientesCartera,4);
+    assert.equal(report.summary.facturacionActual,0);
+  }
+});
+
+test('Excel geográfico neutraliza prefijos invisibles en datos de clientes y preserva importes', async () => {
+  const sheets={};
+  const col=n=>{let i=n+1,result='';while(i){i--;result=String.fromCharCode(65+i%26)+result;i=Math.floor(i/26);}return result;};
+  const mock={utils:{
+    book_new:()=>({SheetNames:[],Sheets:{}}),
+    encode_col:col,
+    encode_cell:({r,c})=>`${col(c)}${r+1}`,
+    aoa_to_sheet:values=>{
+      const sh={values};values.forEach((row,r)=>row.forEach((v,c)=>{
+        if(v!==undefined)sh[`${col(c)}${r+1}`]={v,t:typeof v==='number'?'n':'s'};
+      }));return sh;
+    },
+    book_append_sheet:(wb,sh,name)=>{sheets[name]=sh;wb.SheetNames.push(name);wb.Sheets[name]=sh;},
+  },write:()=>Buffer.from('mock')};
+  const selected={...filters,type:'paises',pais:'FR'};
+  const unsafe='\u200B=HYPERLINK("https://example.invalid","texto")';
+  const source=[{pais:'FR',codigo:'43001',cliente:unsafe,representante:'07',
+    clientes_cartera:1,clientes_sin_actual:0,clientes_sin_anterior:1,clientes_sin_ambos:0,
+    clientes_actual:1,documentos_actual:1,documentos_anterior:0,actual:125.5,anterior:0,sin_importe:0}];
+  const prepared=service.prepareGeographyReport(source,selected);
+  await service.createCommercialGeoExcel({...prepared,filters:selected},{xlsx:mock});
+  assert.equal(sheets.Detalle.A4.v,`'${unsafe}`);
+  assert.equal(sheets['Actividad clientes'].C4.v,`'${unsafe}`);
+  assert.equal(sheets.Detalle.C4.v,125.5);
+  assert.equal(sheets.Detalle.C4.t,'n');
+  assert.equal(sheets.Detalle['!autofilter'].ref,'A3:F4');
 });
