@@ -18,7 +18,7 @@ function execute(middleware, user) {
   return { status: response.statusCode, passed: nextCalled === 1 };
 }
 
-test('la API de informes es exclusivamente admin, incluso con allow individual', () => {
+test('la API de informes contables es exclusivamente admin, incluso con allow individual', () => {
   const users = [
     [undefined, 401],
     [{ role: 'comercial', route_access: { '/informes-comerciales': 'allow' } }, 403],
@@ -36,7 +36,7 @@ test('la API de informes es exclusivamente admin, incluso con allow individual',
 test('el frontend no concede informes comerciales a otro rol, aunque tenga allow', () => {
   for (const route of ['/informes', '/informes-comerciales', '/centro-informes']) {
     for (const role of ['comercial', 'administracion', 'almacen', 'contabilidad', 'ventas']) {
-      assert.equal(userCanAccessRoute(role, route, { [route]: 'allow' }), false, `${role}: ${route}`);
+      assert.equal(userCanAccessRoute(role, route, { [route]: 'allow' }), role === 'comercial' && route !== '/centro-informes', `${role}: ${route}`);
     }
     assert.equal(userCanAccessRoute('admin', route), true);
   }
@@ -71,7 +71,7 @@ test('servidor protege módulos críticos antes de montar sus routers', () => {
     const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(index, new RegExp(`app\\.use\\(["']${escaped}["'],\\s*authMiddleware,`), base);
   }
-  assert.match(read('server/routes/commercialReports.js'), /router\.use\([\s\S]*?requireAnalyticsReportsAccess\(req, res, next\)/);
+  assert.match(read('server/routes/commercialReports.js'), /router\.use\([\s\S]*?requireCommercialReportsAccess\(req, res, next\)/);
   assert.match(read('server/routes/analytics.js'), /router\.get\('\/reports\/download', requireAnalyticsReportsAccess/);
 });
 

@@ -9,20 +9,20 @@ import { ACCOUNTING_SECTIONS } from '../shared/reportNavigation.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('las tres rutas de informes son exclusivas de administrador, incluso con permisos individuales', () => {
+test('solo comercial y admin acceden a informes comerciales; contabilidad sigue reservada', () => {
   for (const path of ['/informes', '/centro-informes', '/informes-comerciales']) {
     assert.equal(userCanAccessRoute('admin', path), true);
     assert.equal(canManageRouteIndividually(path), false);
     for (const role of ['comercial', 'decoandyou', 'contabilidad', 'administracion', 'administrativo', 'ventas', 'almacen', 'compras', 'rrhh', 'custom']) {
-      assert.equal(userCanAccessRoute(role, path, { [path]: 'allow' }), false, role);
-      assert.equal(userCanAccessRoute(role, path + '/detalle', { [path]: 'allow' }), false, role);
+      assert.equal(userCanAccessRoute(role, path, { [path]: 'allow' }), role === 'comercial' && path !== '/centro-informes', role);
+      assert.equal(userCanAccessRoute(role, path + '/detalle', { [path]: 'allow' }), role === 'comercial' && path !== '/centro-informes', role);
       assert.equal(canDownloadAnalyticsReports({ role, route_access: { [path]: 'allow' } }), false);
     }
   }
 });
 
-test('las API de informes usan el mismo control estricto y facturación conserva sus permisos', () => {
-  assert.match(read('server/routes/commercialReports.js'), /return requireAnalyticsReportsAccess\(req, res, next\)/);
+test('las API de informes separan autorización comercial y contable y facturación conserva sus permisos', () => {
+  assert.match(read('server/routes/commercialReports.js'), /return requireCommercialReportsAccess\(req, res, next\)/);
   assert.match(read('server/routes/analytics.js'), /router.get\('\/reports\/download', requireAnalyticsReportsAccess/);
   assert.match(read('server/routes/analytics.js'), /router.get\('\/reports\/clients', requireAnalyticsReportsAccess/);
   assert.equal(userCanAccessRoute('contabilidad', '/analitica-facturacion'), true);

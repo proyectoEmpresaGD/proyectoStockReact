@@ -1,7 +1,7 @@
 import { decodeJwtPayload } from '../utils/jwt.js';
 
-const RENEW_BEFORE_MS = 5 * 60 * 1000;
-const REFRESH_TIMEOUT_MS = 12000;
+const RENEW_BEFORE_MS = 15 * 60 * 1000;
+const REFRESH_TIMEOUT_MS = 25000;
 
 /**
  * Sesión compartida por todos los módulos. Nunca elimina credenciales por un
@@ -48,6 +48,7 @@ export function createSessionManager({ storage, fetchImpl, now = () => Date.now(
     const login = (token, refreshToken) => {
         if (!getExpiry(token)) throw new Error('El servidor devolvió un token de acceso inválido.');
         if (refreshToken) storage.setItem('refreshToken', refreshToken);
+        else storage.removeItem('refreshToken');
         storage.setItem('token', token);
         status = 'ok';
         sessionEndReason = null;
@@ -86,12 +87,12 @@ export function createSessionManager({ storage, fetchImpl, now = () => Date.now(
                     body: JSON.stringify({ refreshToken: refreshAtStart }),
                     signal: abort.signal,
                 });
-                if (getRefreshToken() !== refreshAtStart) return getToken();
+                if (getRefreshToken() !== refreshAtStart || getToken() !== tokenAtStart) return getToken();
                 if (response.status === 401 || response.status === 403) {
                     // Compatibilidad con navegadores sin Web Locks: otra pestaña
                     // puede estar escribiendo una renovación simultánea.
                     await new Promise((resolve) => setTimeout(resolve, 350));
-                    if (getRefreshToken() !== refreshAtStart) return getToken();
+                    if (getRefreshToken() !== refreshAtStart || getToken() !== tokenAtStart) return getToken();
                     // No ocultar una revocación, pero tampoco cerrar la pantalla
                     // mientras el JWT de acceso sigue vigente: el usuario puede
                     // guardar su trabajo y volver a identificarse.
@@ -119,7 +120,7 @@ export function createSessionManager({ storage, fetchImpl, now = () => Date.now(
                 emit('renewed');
                 return payload.token;
             } catch {
-                if (getRefreshToken() === refreshAtStart) setStatus('temporary-error');
+                if (getRefreshToken() === refreshAtStart && getToken() === tokenAtStart) setStatus('temporary-error');
                 return getToken();
             } finally {
                 clearTimeout(timeout);

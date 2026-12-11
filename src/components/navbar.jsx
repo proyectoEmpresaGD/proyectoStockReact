@@ -122,7 +122,7 @@ function Sidebar({ sidebarOpen, closeSidebar }) {
                 icon: <FaMoneyBillWave className="mr-3 text-lg" />,
                 dropdown: 'informes',
                 links: [
-                    { to: '/informes', label: 'Centro de informes', icon: <FaMoneyBillWave className="mr-3 text-lg" />, roles: ['admin'] }
+                    { to: '/informes', label: 'Centro de informes', icon: <FaMoneyBillWave className="mr-3 text-lg" />, roles: ['admin', 'comercial'] }
                 ]
             },
             {

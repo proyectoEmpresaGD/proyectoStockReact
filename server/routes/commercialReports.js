@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { createCommercialPdf, commercialReportChartItems } from '../services/commercialReportPdf.js';
-import { requireAnalyticsReportsAccess } from '../middlewares/requireAnalyticsReportsAccess.js';
+import { createCommercialReportsAccess } from '../middlewares/requireCommercialReportsAccess.js';
 import { CommercialReportError, loadCommercialReport, createCommercialExcel, addRepresentativeNamesToCommercialReport, representativeDisplayName, resolveInvoiceRepresentativeColumn, searchCommercialReportClients, resolveCommercialScope } from '../services/commercialReportsService.js';
 import { loadCommercialGeographyReport, createCommercialGeoExcel, listPortfolioCountries, listPortfolioProvinces } from '../services/commercialGeoReportsService.js';
 const GEO_TYPES = new Set(['paises', 'provincias', 'articulos_pais', 'articulos_cliente']);
@@ -15,9 +15,10 @@ const loadReport = async (req, db) => {
 
 export function createCommercialReportsRouter({ db = pool } = {}) {
   const router = Router();
+  const requireCommercialReportsAccess = createCommercialReportsAccess(resolveCommercialScope);
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
-    return requireAnalyticsReportsAccess(req, res, next);
+    return requireCommercialReportsAccess(req, res, next);
   });
   const run = (fn) => async (req, res) => {
     const start = performance.now();
@@ -33,10 +34,11 @@ export function createCommercialReportsRouter({ db = pool } = {}) {
     }
   };
   router.get('/representantes', run(async (req, res) => {
-    if (String(req.user.role || '').toLowerCase() !== 'admin') {
+    if (String(req.user.role || '').trim().toLowerCase() !== 'admin') {
       const scope = resolveCommercialScope(req.user, { cartera: 'equipo' });
       const codes = scope.codclien === undefined ? (scope.codrepres || []) : [];
-      return res.json({ representatives: codes.map(codigo => ({ codigo, nombre: representativeDisplayName(codigo) })) });
+      const named = await addRepresentativeNamesToCommercialReport({ rows: codes.map(representante => ({ representante })) }, { db });
+      return res.json({ representatives: named.rows.map(row => ({ codigo: row.representante, nombre: row.representanteNombre || representativeDisplayName(row.representante) })) });
     }
     const invoiceRepresentativeColumn = await resolveInvoiceRepresentativeColumn(db);
     const { rows } = await db.query(`SELECT r.codigo,
@@ -91,8 +93,17 @@ export function createCommercialReportsRouter({ db = pool } = {}) {
       missingInvoicesShown: report.missingInvoices?.length || 0,
       missingDetailsIncomplete: !!report.missingDetailsIncomplete });
   }));
+  // Language is presentation-only; never use it to resolve data scope.
+  const documentLanguage = (req, format) => {
+    const requested = req.query.language ?? 'es';
+    if (!['es', 'en'].includes(requested) || (requested === 'en' && (format !== 'excel' || req.query.type !== 'analisis_clientes'))) {
+      throw new CommercialReportError('Idioma no disponible para este formato de informe.', 400, 'REPORT_LANGUAGE_UNAVAILABLE');
+    }
+    return requested;
+  };
   // Mismos datos y middleware de cartera para PDF y Excel.
   router.get('/pdf', run(async (req, res) => {
+    documentLanguage(req, 'pdf');
     const report = await loadReport(req, db);
     const result = await createCommercialPdf(report);
     res.setHeader('Content-Type', 'application/pdf');
@@ -100,7 +111,8 @@ export function createCommercialReportsRouter({ db = pool } = {}) {
     return res.status(200).send(result.buffer);
   }));
   router.get('/excel', run(async (req, res) => {
-    const report = await loadReport(req, db);
+    const language = documentLanguage(req, 'excel');
+    const report = { ...(await loadReport(req, db)), documentLanguage: language };
     const result = GEO_TYPES.has(report.filters.type) ? await createCommercialGeoExcel(report) : await createCommercialExcel(report);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);

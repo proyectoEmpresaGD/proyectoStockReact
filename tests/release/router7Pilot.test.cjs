@@ -40,7 +40,7 @@ test('El lock se genera en el runner y se valida con npm ci; nunca se inventa', 
 });
 test('HashRouter, rutas protegidas e informes admin permanecen inalterados', () => {
   assert.match(app, /HashRouter as Router/);
-  assert.match(app, /path="\/informes-comerciales" element=\{<ProtectedRoute allowedRoles=\{\['admin'\]\}>/);
+  assert.match(app, /path="\/informes-comerciales" element=\{<ProtectedRoute allowedRoles=\{\['admin', 'comercial'\]\}>/);
   assert.match(app, /path="\/centro-informes" element=\{<ProtectedRoute allowedRoles=\{\['admin'\]\}>/);
   assert.match(work, /router7:smoke/);
 });

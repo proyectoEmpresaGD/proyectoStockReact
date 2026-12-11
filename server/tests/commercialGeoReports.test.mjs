@@ -1,3 +1,4 @@
+import * as clientReportLanguage from '../services/clientReportLanguage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,6 +14,7 @@ const code = fs.readFileSync(new URL('../services/commercialGeoReportsService.js
 const u = { role: 'comercial', codrepre: '07', codrepres: ['07', '09'] };
 class CommercialReportError extends Error { constructor(message,status=400,code='COMMERCIAL_REPORT_ERROR') {super(message);this.status=status;this.code=code;} }
 const stub = {
+  './clientReportLanguage.js': clientReportLanguage,
   './reportVisuals.js': {addVisualChartSheet, addMonthlyComparisonChartSheet},
   '../../shared/reportNumberFormat.js': { excelReportNumberFormat },
   '../../shared/reportYearVariance.js': { reportYearVariance, varianceReadingNote },

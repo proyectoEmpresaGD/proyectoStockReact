@@ -15,7 +15,7 @@ assert.equal(actual.length, baseline.appRoutePaths.length, 'Rutas duplicadas o i
 assert.match(app, /HashRouter as Router/, 'HashRouter no debe sustituirse por BrowserRouter');
 assert.match(app, /path="\/\*"/, 'Debe preservarse la ruta externa protegida');
 assert.match(app, /<ProtectedRoute>/, 'Se ha perdido el guard de sesión');
-assert.match(app, /<Route path="\/informes-comerciales" element=\{<ProtectedRoute allowedRoles=\{\['admin'\]\}>/, 'Los informes comerciales deben conservar su restricción al administrador');
+assert.match(app, /<Route path="\/informes-comerciales" element=\{<ProtectedRoute allowedRoles=\{\['admin', 'comercial'\]\}>/, 'Los informes comerciales deben admitir solo admin y comercial');
 assert.match(app, /<Route path="\/centro-informes" element=\{<ProtectedRoute allowedRoles=\{\['admin'\]\}>/, 'Los informes generales deben seguir restringidos');
 assert.match(app, /<Route path="\/sga" element=\{<ProtectedRoute>/, 'SGA sin control de ruta');
 assert.match(sidebar, /userCanAccessRoute/, 'La navegación debe mantener filtrado por permisos');

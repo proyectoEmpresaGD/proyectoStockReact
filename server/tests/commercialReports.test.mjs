@@ -1,3 +1,4 @@
+import * as clientReportLanguage from '../services/clientReportLanguage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,6 +22,7 @@ const normalize = (user) => user?.username === 'DECOANDYOU'
   ? { codclien: ['430046019'], codrepres: undefined }
   : { codclien: undefined, codrepres: [...new Set([user.codrepre, ...(user.codrepres || [])].filter(Boolean))] };
 const imported = {
+  './clientReportLanguage.js': clientReportLanguage,
   './reportVisuals.js': {addVisualChartSheet, addMonthlyComparisonChartSheet},
   '../../shared/reportNumberFormat.js': { excelReportNumberFormat },
   '../../shared/reportYearVariance.js': {reportYearVariance, varianceReadingNote},
@@ -715,4 +717,49 @@ test('Excel comercial general protege nombres con signos de fórmula tras caract
     assert.ok(record.some(value=>value===125.5),'importes numéricos intactos');
   }
   assert.ok(sheets.Clientes['!autofilter'], 'se conserva el filtro de Excel');
+});
+
+test('English client analysis workbook translates generated cells, preserves names and numeric values', async () => {
+  const xlsx = {
+    utils: {
+      book_new: () => ({SheetNames:[], Sheets:{}}),
+      encode_col: n => {let s=''; for(let i=n+1;i>0;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s; return s;},
+      encode_cell: ({r,c}) => `${xlsx.utils.encode_col(c)}${r+1}`,
+      aoa_to_sheet: values => {const sheet={}; values.forEach((row,r)=>row.forEach((v,c)=>{if(v!==undefined)sheet[xlsx.utils.encode_cell({r,c})]={v,t:typeof v==='number'?'n':'s'};}));return sheet;},
+      book_append_sheet: (wb,sh,name) => {wb.SheetNames.push(name); wb.Sheets[name]=sh;},
+    },
+    write: wb => Buffer.from(JSON.stringify(wb)),
+  };
+  const f=service.parseCommercialFilters({from:'2026-01-01',to:'2026-11-23',type:'analisis_clientes',pais:'FR'});
+  const scope=service.resolveCommercialScope(realUsers.maria,f);
+  const prepared=service.makeCommercialReport([{codigo:'00123',cliente:'Clientes',representante:'07',pais:'FR',actual:120.25,anterior:100,documentos_actual:1,documentos_anterior:1,ultima_fecha:'2026-05-05'}],f,scope);
+  const report={...prepared,filters:f,rows:prepared.rows.map(row=>({...row,representanteNombre:'Actual'}))};
+  const [en,es]=await Promise.all([service.createCommercialExcel({...report,documentLanguage:'en'},{xlsx}),service.createCommercialExcel({...report,documentLanguage:'es'},{xlsx})]);
+  const english=JSON.parse(en.buffer), spanish=JSON.parse(es.buffer);
+  assert.deepEqual(english.SheetNames,['Summary','Customers','Guide']);
+  assert.deepEqual(spanish.SheetNames,['Resumen','Clientes','Guía']);
+  assert.equal(english.Props.Title,'Customer analysis');
+  assert.match(en.filename,/_en\.xlsx$/);
+  const ec=english.Sheets.Customers, sc=spanish.Sheets.Clientes;
+  assert.equal(ec.A3.v,'Customer'); assert.equal(ec.B3.v,'Sales / portfolio representative');
+  assert.equal(ec.A4.v,'Clientes'); assert.equal(ec.B4.v,'Actual'); // Proper names must not be translated.
+  assert.equal(ec.K4.v,'FR'); assert.equal(ec.J4.v,'00123');
+  assert.equal(ec.G4.v,'Increasing');
+  for(const key of ['C4','D4','E4','F4','I4','M4']) {assert.equal(ec[key].v,sc[key].v,key);assert.equal(ec[key].t,'n',key);assert.equal(ec[key].z,sc[key].z,key);}
+  const strings=sheet=>Object.values(sheet).map(c=>c?.v).filter(v=>typeof v==='string');
+  assert.ok(strings(english.Sheets.Summary).includes('CJM GROUP / Customers with the highest current sales'));
+  assert.ok(strings(english.Sheets.Summary).includes('Amount'));
+  assert.ok(strings(english.Sheets.Guide).includes('How are permissions applied?'));
+  assert.match(ec.A2.v,/Country: FR · Activity: All customers/);
+  assert.equal(report.rows[0].estado,'Crece');
+  // Empty and partial branches also need English explanations.
+  const partial={...report,summary:{...report.summary,totalesParciales:true,facturasSinImporte:2},missingDetailsIncomplete:true,missingInvoices:[{cliente:'Clientes',clienteCodigo:'00123',representante:'07',representanteNombre:'Actual',origenCartera:'Cartera propia',serie:'A',numero:'0001',fecha:'2026-05-05',periodo:'anterior',incidencia:'Factura sin importe bruto en CDI'}]};
+  const partialBook=JSON.parse((await service.createCommercialExcel({...partial,documentLanguage:'en'},{xlsx})).buffer);
+  assert.ok(partialBook.SheetNames.includes('Invoices without amounts'));
+  assert.equal(partialBook.Sheets['Invoices without amounts'].I4.v,'Invoice without gross amount in CDI');
+  assert.equal(partialBook.Sheets['Invoices without amounts'].F4.v,'0001');
+  assert.ok(strings(partialBook.Sheets.Guide).some(v=>v.includes('WARNING: the issue list is incomplete')));
+  const empty={...service.makeCommercialReport([],f,scope),filters:f};
+  const emptyBook=JSON.parse((await service.createCommercialExcel({...empty,documentLanguage:'en'},{xlsx})).buffer);
+  assert.ok(strings(emptyBook.Sheets.Summary).includes('No results for the selected filters.'));
 });

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiArrowLeft, FiDownload, FiFileText, FiRefreshCcw, FiShield, FiTrendingDown } from 'react-icons/fi';
+import { useLanguage } from '../i18n/LanguageContext.jsx';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
+import { commercialReportAccess } from '../utils/commercialReportAccess.js';
 import SearchBarClients from '../components/clientes/SearchBarClients.jsx';
 import { COMMERCIAL_SECTIONS, COMMERCIAL_GUIDES } from '../../shared/reportNavigation.js';
 import { COMMERCIAL_REPORT_TYPES as types } from '../../shared/commercialReportCatalog.js';
@@ -150,8 +152,17 @@ const inputClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2
 
 export default function InformesComercialesPage({ embedded = false }) {
   const { user, token } = useAuthContext();
-  const role = String(user?.role || '').trim().toLowerCase();
-  const allowed = role === 'admin';
+  const access = commercialReportAccess(user);
+  const key = JSON.stringify([user?.id, user?.username, access.role, access.own, [...access.teamCodes].sort(), user?.route_access, access.canCommercial]);
+  if (!access.canCommercial) return <main className="p-6" role="alert">{access.role === 'comercial' ? 'No tienes una cartera de representantes autorizada. Contacta con Administración.' : 'No tienes permiso para consultar informes comerciales.'}</main>;
+  return <CommercialReportsWorkspace key={key} embedded={embedded} access={access} token={token} />;
+}
+
+function CommercialReportsWorkspace({ embedded, access, token }) {
+  const { role, own, teamCodes, canCommercial: allowed } = access;
+  const { language, t } = useLanguage();
+  const [documentLanguageOverride, setDocumentLanguageOverride] = useState(null);
+  const documentLanguage = documentLanguageOverride ?? language;
   const [type, setType] = useState('analisis_clientes');
   const [from, setFrom] = useState(() => startOfYear(localISO()));
   const [to, setTo] = useState(localISO);
@@ -196,12 +207,8 @@ export default function InformesComercialesPage({ embedded = false }) {
     setReport(null);
     setActivityDetail(null);
   };
-  const own = String(user?.codrepre || '').trim();
-  const team = Array.isArray(user?.codrepres)
-    ? user.codrepres : String(user?.codrepres || '').replace(/[{}\"]/g, '').split(',');
-  const teamCodes = [...new Set([own, ...team.map(code => String(code ?? '').trim())].filter(Boolean))];
-  const hasTeam = role === 'comercial' && own && teamCodes.length > 1;
-  const canSelectRepresentative = role === 'admin' || (hasTeam && (isProductType(type) || type === 'analisis_clientes'));
+  const hasTeam = role === 'comercial' && teamCodes.length > 1;
+  const canSelectRepresentative = role === 'admin' || hasTeam;
   const representativeOptions = role === 'admin' ? representantes : representantes.filter(r => teamCodes.includes(String(r.codigo).trim()));
   const selectedType = types.find((t) => t.id === type);
   const territorial = geoTypes.has(type);
@@ -211,15 +218,15 @@ export default function InformesComercialesPage({ embedded = false }) {
   const territoryOptions = provinceMode ? provincias : paises;
 
   useEffect(() => {
-    if (!allowed || !token || (role !== 'admin' && !(hasTeam && (isProductType(type) || type === 'analisis_clientes')))) return undefined;
+    if (!allowed || !token || (role !== 'admin' && !hasTeam)) return undefined;
     const ctrl = new AbortController();
     fetch(`${import.meta.env.VITE_API_BASE_URL}/api/commercial-reports/representantes`, {
       headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal,
     }).then(async (res) => { if (!res.ok) throw new Error('No se han podido cargar los representantes.'); return res.json(); })
-      .then((data) => setRepresentantes(data.representatives || []))
-      .catch((err) => { if (err.name !== 'AbortError') setError(err.message); });
+      .then((data) => { if (!ctrl.signal.aborted) setRepresentantes(data.representatives || []); })
+      .catch((err) => { if (!ctrl.signal.aborted && err.name !== 'AbortError') setError(err.message); });
     return () => ctrl.abort();
-  }, [allowed, role, token, hasTeam, type]);
+  }, [allowed, role, token, hasTeam]);
 
   useEffect(() => {
     if (!allowed || !token || !['paises','provincias','articulos_pais','analisis_clientes'].includes(type)) return undefined;
@@ -294,6 +301,7 @@ export default function InformesComercialesPage({ embedded = false }) {
     const previewId = file ? null : previewGate.current.begin(controller);
     const timeout = window.setTimeout(() => controller.abort(), 90000);
     const requestParams = params();
+    if (format === 'excel' && type === 'analisis_clientes') requestParams.set('language', documentLanguage);
     for (const [key, value] of Object.entries(overrideFilters)) requestParams.set(key, value);
     try {
       const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/commercial-reports/${format}?${requestParams.toString()}`, {
@@ -363,14 +371,13 @@ export default function InformesComercialesPage({ embedded = false }) {
     && (activityDetail.period === 'actual' ? item.clientesConActual
       : activityDetail.period === 'anterior' ? item.clientesConAnterior : item.clientesSinAmbos));
   const activeSection = COMMERCIAL_SECTIONS.find(section => section.modes.some(([id]) => id === type));
-  const changeReportType = next => { setType(next); if (role !== 'admin') setRepresentante(''); setPais(''); setProvincia(''); clear(); setError(''); };
+  const changeReportType = next => { setType(next); setPais(''); setProvincia(''); clear(); setError(''); };
   const summary = report?.summary;
   const chartHelp = report ? commercialChartDescriptions(report) : null;
   const selectedExplanation = commercialChartDescriptions({ filters: { type, from, to, pais, provincia, orden } });
   const description = useMemo(() => selectedType?.description || '', [selectedType]);
   const readingTips = commercialReadingGuide({filters: {type, from, to, pais, provincia, orden}});
 
-  if (!allowed) return <main className="p-6" role="alert">Los informes comerciales están reservados al administrador durante las pruebas.</main>;
 
   const PageContainer = embedded ? 'div' : 'main';
   return <PageContainer className={embedded ? "cjm-reports w-full space-y-5 text-slate-900" : "cjm-reports mx-auto max-w-7xl space-y-5 px-4 py-7 text-slate-900 sm:px-6"}>
@@ -431,11 +438,11 @@ export default function InformesComercialesPage({ embedded = false }) {
           <div className="mt-2 space-y-2">{readingTips.map(([q,answer]) => <p key={q}><strong>{q}</strong> {answer}</p>)}</div>
         </details>
       </div>
-      {(hasTeam || (role === 'admin' && representante)) && <p className="mt-2 text-xs text-slate-600">{cartera === 'propia' && role !== 'admin' ? 'Solo facturas de tu código principal y clientes de tu cartera actual.' : 'Se incluyen las facturas del representante principal y sus subrepresentantes autorizados, además de la cartera actual.'}</p>}
+      {(hasTeam || (role === 'admin' && representante)) && <p className="mt-2 text-xs text-slate-600">{role === 'comercial' && representante ? 'Solo facturas y cartera del representante seleccionado, sin ampliar su equipo.' : cartera === 'propia' && role !== 'admin' ? 'Solo facturas de tu código principal y clientes de tu cartera actual.' : 'Se incluyen las facturas del representante principal y sus subrepresentantes autorizados, además de la cartera actual.'}</p>}
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <label className="text-sm font-medium">Desde<input type="date" className={`mt-1 ${inputClass}`} value={from} onChange={(e) => {setFrom(e.target.value); invalidateReport();}}/></label>
         <label className="text-sm font-medium">Hasta<input type="date" className={`mt-1 ${inputClass}`} value={to} onChange={(e) => {setTo(e.target.value); invalidateReport();}}/></label>
-        {(hasTeam || (role === 'admin' && (isProductType(type) || type === 'analisis_clientes') && representante)) && <label className="text-sm font-medium">Cartera<select className={`mt-1 ${inputClass}`} value={cartera} onChange={(e)=>{setCartera(e.target.value); if (role !== 'admin') setRepresentante(''); setPais(''); setProvincia(''); setPaises([]); setProvincias([]); clear();}}><option value="equipo">{role === 'admin' ? 'Representante + subrepresentantes' : 'Mi cartera + subrepresentantes'}</option><option value="propia">{role === 'admin' ? 'Solo representante seleccionado' : 'Solo mi cartera'}</option></select></label>}
+        {((hasTeam && own) || (role === 'admin' && (isProductType(type) || type === 'analisis_clientes') && representante)) && <label className="text-sm font-medium">Cartera<select className={`mt-1 ${inputClass}`} value={cartera} onChange={(e)=>{setCartera(e.target.value); if (role !== 'admin') setRepresentante(''); setPais(''); setProvincia(''); setPaises([]); setProvincias([]); clear();}}><option value="equipo">{role === 'admin' ? 'Representante + subrepresentantes' : 'Mi cartera + subrepresentantes'}</option><option value="propia">{role === 'admin' ? 'Solo representante seleccionado' : 'Solo mi cartera'}</option></select></label>}
         {canSelectRepresentative && <label className="text-sm font-medium">Representante<select className={`mt-1 ${inputClass}`} value={representante} onChange={(e)=>{setRepresentante(e.target.value); setPais(''); setProvincia(''); setPaises([]); setProvincias([]); clear();}}><option value="">{role === 'admin' ? 'Todos los representantes' : 'Todos los representantes autorizados'}</option>{representativeOptions.filter(r => role === 'admin' || cartera !== 'propia' || r.codigo === own).map((r)=><option key={r.codigo} value={r.codigo}>{r.nombre || `Sin nombre registrado (código ${r.codigo})`}</option>)}</select></label>}
       {hasCountryFilter && type !== 'articulos_cliente' && <div className="min-w-0">
         <label className="block text-sm font-medium" htmlFor="report-territory">{type === 'analisis_clientes' ? 'País' : provinceMode ? 'Provincia española' : 'País'}
@@ -467,6 +474,13 @@ export default function InformesComercialesPage({ embedded = false }) {
         {selectedClient && <button className="mt-2 text-xs underline" type="button" onClick={clear}>Quitar cliente seleccionado</button>}
       </div>}
       <p className="mt-4 text-xs text-slate-600">Filtros activos: {from} a {to} · {cartera === 'propia' ? 'Cartera propia' : 'Cartera autorizada'}{provinceMode ? ` · ${provincia ? `Provincia ${provincias.find(r=>r.codigo===provincia)?.nombre || provincia}` : 'Todas las provincias de España'}` : pais && hasCountryFilter ? ` · País ${paises.find(r=>r.codigo===pais)?.nombre || pais}` : ''}{selectedClient ? ` · Cliente ${selectedClient}` : ''}{isProductType(type) ? ` · Ranking por ${orden}` : ''} · Comparado con el año anterior.</p>
+      {type === 'analisis_clientes' && <div className="mt-4 max-w-sm">
+        <label htmlFor="commercial-document-language" className="block text-sm font-semibold text-slate-700">{t('Idioma del Excel')}</label>
+        <select id="commercial-document-language" className={`mt-1 ${inputClass}`} value={documentLanguage} onChange={e => setDocumentLanguageOverride(e.target.value)} disabled={busy || downloading}>
+          <option value="es">Español</option><option value="en">English</option>
+        </select>
+        <p className="mt-1 text-xs text-slate-600">{t('El PDF y los demás informes siguen disponibles en español.')}</p>
+      </div>}
       <div className="mt-5 flex flex-wrap gap-3">
         <button type="button" onClick={() => {setActivityDetail(null); request('preview');}} disabled={busy || downloading || !datesValid || (type === 'analisis_clientes' && (loadingPaises || !!errorPaises)) || (type === 'articulos_cliente' && !selectedClient)}
           className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><FiRefreshCcw />{busy ? 'Consultando…' : 'Ver informe'}</button>

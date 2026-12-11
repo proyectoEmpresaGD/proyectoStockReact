@@ -53,7 +53,7 @@ test('la interfaz solo aplica las respuestas vigentes y no trata cancelaciones o
   assert.match(page, /import \{ createReportPreviewGate \} from ['"]\.\.\/utils\/reportPreviewGate\.js['"]/);
   assert.match(page, /previewGate\.current\.begin\(controller\)/);
   assert.match(page, /if \(previewGate\.current\.isCurrent\(previewId\)\) setReport\(body\)/);
-  assert.match(page, /if \(file \|\| previewGate\.current\.isCurrent\(previewId\)\)/);
+  assert.match(page, /if \(file \? downloadRef\.current === controller : previewGate\.current\.isCurrent\(previewId\)\)/);
   assert.match(page, /else if \(previewGate\.current\.isCurrent\(previewId\)\)/);
 });
 

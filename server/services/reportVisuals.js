@@ -33,10 +33,10 @@ const spanish = (value, decimals = 2) => formatReportNumber(value, decimals);
  * Para importes negativos, rojo a la izquierda; positivos, turquesa a la derecha.
  * El valor numérico SIEMPRE permanece en una celda numérica aparte. */
 export function addVisualChartSheet(XLSX, wb, {
-  name = 'Gráfico', title, subtitle = '', items = [], metric = 'importe', maxItems = 10, notes = [], kind = 'ranking', mergeInto = '',
+  name = 'Gráfico', title, subtitle = '', items = [], metric = 'importe', maxItems = 10, notes = [], kind = 'ranking', mergeInto = '', translateLabel = value => value,
 } = {}) {
   const data = (items || []).slice(0, maxItems).map((item) => ({
-    label: limitLabel(item.label ?? item.nombre ?? item.mes ?? 'Sin etiqueta', metric === 'cantidad' ? 100 : 44),
+    label: limitLabel(item.label ?? item.nombre ?? item.mes ?? translateLabel('Sin etiqueta'), metric === 'cantidad' ? 100 : 44),
     value: hasReportedValue(item.value) ? finite(item.value) : null, tint: item.tint || '',
   }));
   const allZero = data.length > 0 && data.every((item) => item.value === 0);
@@ -46,12 +46,12 @@ export function addVisualChartSheet(XLSX, wb, {
   const segments = 18;
   const diverging = kind === 'difference' || data.some(item => item.value < 0);
   const cols = 2 + segments * 2;
-  const headers = ['Concepto', metric === 'cantidad' ? 'Cantidad' : 'Importe', ...Array(cols - 2).fill('')];
-  const values = [[`CJM GROUP / ${title || name}`], [subtitle || 'Comparación visual de los datos del informe, con signos originales del ERP.'], [], headers];
+  const headers = [translateLabel('Concepto'), translateLabel(metric === 'cantidad' ? 'Cantidad' : 'Importe'), ...Array(cols - 2).fill('')];
+  const values = [[`CJM GROUP / ${title || name}`], [subtitle || translateLabel('Comparación visual de los datos del informe, con signos originales del ERP.')], [], headers];
   // Sin filas no significa facturación cero: no crear un número que el ERP no ha facilitado.
-  if (!data.length) values.push(['Sin resultados para los filtros seleccionados.']);
-  else if (allMissing) values.push(['Sin cifras disponibles para los filtros seleccionados.']);
-  else if (allZero) values.push([metric === 'cantidad' ? 'Sin cantidades netas diferentes de cero en este período' : 'Sin importes diferentes de cero en este período', 0]);
+  if (!data.length) values.push([translateLabel('Sin resultados para los filtros seleccionados.')]);
+  else if (allMissing) values.push([translateLabel('Sin cifras disponibles para los filtros seleccionados.')]);
+  else if (allZero) values.push([translateLabel(metric === 'cantidad' ? 'Sin cantidades netas diferentes de cero en este período' : 'Sin importes diferentes de cero en este período'), 0]);
   else for (const item of data) values.push([item.label, item.value ?? '']);
   const noteStart = values.length;
   if (notes.length) {

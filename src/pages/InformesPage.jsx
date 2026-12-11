@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FiBriefcase, FiFileText, FiShield, FiUsers } from 'react-icons/fi';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
+import { commercialReportAccess } from '../utils/commercialReportAccess.js';
 import { COMMERCIAL_SECTIONS, ACCOUNTING_SECTIONS } from '../../shared/reportNavigation.js';
 
 // La entrada es común; cada generador y sus API conservan su autorización independiente.
@@ -10,9 +11,7 @@ const AccountingGenerator = lazy(() => import('./CentroInformesPage.jsx'));
 
 export default function InformesPage() {
   const { user } = useAuthContext();
-  const role = String(user?.role || '').trim().toLowerCase();
-  const canCommercial = role === 'admin';
-  const canAccounting = role === 'admin';
+  const { role, canCommercial, canAccounting } = commercialReportAccess(user);
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedCategory = searchParams.get('categoria');
   const category = requestedCategory === 'comerciales' && canCommercial
@@ -22,7 +21,7 @@ export default function InformesPage() {
       : canAccounting ? 'contabilidad' : 'comerciales';
 
   if (!canCommercial && !canAccounting) {
-    return <main className="p-6" role="alert">No tienes permiso para consultar informes.</main>;
+    return <main className="p-6" role="alert">{role === 'comercial' ? 'No tienes una cartera de representantes autorizada. Contacta con Administración.' : 'No tienes permiso para consultar informes.'}</main>;
   }
 
   const categories = [
@@ -60,7 +59,7 @@ export default function InformesPage() {
     <section aria-label="Áreas de informes" className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
         <h2 className="text-lg font-semibold">Selecciona el área</h2>
-        <span className="text-xs text-slate-500">Solo administrador · 8 informes agrupados</span>
+        <span className="text-xs text-slate-500">{canAccounting ? '8 informes agrupados · Administrador' : '3 informes agrupados · Cartera autorizada'}</span>
       </div>
       <div className={`grid gap-3 ${categories.length > 1 ? 'md:grid-cols-2' : 'grid-cols-1'}`} role="group" aria-label="Áreas de informes">
         {categories.map((item) => {
@@ -92,7 +91,7 @@ export default function InformesPage() {
         </div>
         <p className="mt-2 text-sm text-slate-600">
           {active.id === 'comerciales'
-            ? 'Solo se consultan los clientes asignados a tu cartera o equipo autorizado; se mantienen los filtros de series H/HH.'
+            ? 'Las ventas se atribuyen al representante de cada factura y se limitan a tu cartera o equipo autorizado; se mantienen los filtros de series H/HH.'
             : 'Informes de empresa disponibles exclusivamente para Administrador durante las pruebas.'}
         </p>
       </div>

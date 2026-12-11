@@ -1,6 +1,7 @@
 import pool from '../db/pool.js';
 import { excelReportNumberFormat } from '../../shared/reportNumberFormat.js';
 import { reportYearVariance, varianceReadingNote } from '../../shared/reportYearVariance.js';
+import { clientReportLabel, clientReportRepresentative, clientReportChartEnglish, clientReportSheetDescription } from './clientReportLanguage.js';
 import { addVisualChartSheet } from './reportVisuals.js';
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
 import { commercialReportChartItems, commercialChartTitle } from './commercialReportPdf.js';
@@ -72,14 +73,18 @@ export function resolveCommercialScope(user, filters) {
   if (role === 'admin') return { role, representative: filters.representative || null, codrepres: undefined, codclien: undefined, ownerRepresentative: filters.representative || null };
   if (!['comercial', 'decoandyou'].includes(role)) throw new CommercialReportError('Informes reservados a comerciales y administradores.', 403, 'COMMERCIAL_REPORT_FORBIDDEN');
   const individual = filters.representative;
-  if (individual && (role !== 'comercial' || !['articulos_pais', 'articulos_cliente', 'analisis_clientes'].includes(filters.type))) throw new CommercialReportError('No puedes seleccionar otro representante.', 403, 'COMMERCIAL_REPORT_FORBIDDEN');
+  if (individual && role !== 'comercial') throw new CommercialReportError('No puedes seleccionar otro representante.', 403, 'COMMERCIAL_REPORT_FORBIDDEN');
+  const scopedUser = role === 'comercial' ? { ...user, codrepre: assignedRepresentativeCode(user.codrepre), codrepres: normalizeRepresentativeTeamCodes(user.codrepres) } : user;
   const access = filters.cartera === 'propia'
-    ? resolveClientDirectoryAccess(user, 'propia')
-    : normalizeUserClientAccess(user);
+    ? resolveClientDirectoryAccess(scopedUser, 'propia')
+    : normalizeUserClientAccess(scopedUser);
+  if (role === 'comercial' && (access.codclien !== undefined || !Array.isArray(access.codrepres) || !access.codrepres.length)) {
+    throw new CommercialReportError('Tu usuario no tiene cartera asignada. Contacta con Administración.', 403, 'COMMERCIAL_NO_PORTFOLIO');
+  }
   if (!(access.codclien?.length || access.codrepres?.length)) {
     throw new CommercialReportError('Tu usuario no tiene cartera asignada. Contacta con Administración.', 403, 'COMMERCIAL_NO_PORTFOLIO');
   }
-  const owner = clean(user?.codrepre) || null;
+  const owner = assignedRepresentativeCode(user?.codrepre) || null;
   if (individual) {
     if (access.codclien !== undefined || !access.codrepres?.includes(individual))
       throw new CommercialReportError('No puedes seleccionar otro representante.', 403, 'COMMERCIAL_REPORT_FORBIDDEN');
@@ -91,10 +96,16 @@ export function resolveCommercialScope(user, filters) {
 // Una selección del administrador identifica al responsable de un equipo, no
 // exclusivamente su código individual. Los subrepresentantes se obtienen de
 // usuarios.codrepres en el servidor; jamás de parámetros del navegador.
+function assignedRepresentativeCode(value) {
+  if (typeof value !== 'string' && !(typeof value === 'number' && Number.isSafeInteger(value))) return '';
+  const code = clean(value);
+  return code.length <= 64 && !/^(?:null|undefined|\[\]|\{\})$/i.test(code) ? code : '';
+}
+
 export function normalizeRepresentativeTeamCodes(value) {
   const list = Array.isArray(value) ? value :
     typeof value === 'string' ? value.replace(/[\[\]{}"]/g, '').split(',') : [];
-  return [...new Set(list.map(clean).filter(Boolean))];
+  return [...new Set(list.map(assignedRepresentativeCode).filter(Boolean))];
 }
 
 export async function resolveCommercialReportScope(user, filters, { db = pool } = {}) {
@@ -339,9 +350,9 @@ export async function searchCommercialReportClients(user, raw, { db = pool, invo
   const type = raw.type === 'sin_facturacion' ? 'sin_facturacion'
     : raw.type === 'provincias' ? 'provincias' : 'cartera';
   const filters = parseCommercialFilters({ ...raw, type, search: raw.query, cliente: '' });
-  if (filters.search.length < 2) return [];
   const scopeFilters = ['articulos_pais', 'articulos_cliente', 'analisis_clientes'].includes(raw.type) ? { ...filters, type: raw.type } : filters;
   const scope = { ...await resolveCommercialReportScope(user, scopeFilters, { db }), user, invoiceRepresentativeColumn };
+  if (filters.search.length < 2) return [];
   const onlyPortfolio = type === 'sin_facturacion';
   const params = onlyPortfolio ? [] : [filters.from, filters.to, filters.prevFrom, filters.prevTo, canViewClientHInvoices(user)];
   const { where, portfolio, sales } = buildCommercialSalesScope(onlyPortfolio ? { ...scope, ownerRepresentative: null } : scope, filters, params);
@@ -472,7 +483,7 @@ export function makeCommercialReport(rows = [], filters = {}, scope = {}) {
     else if (documentos_actual > 0 && actual === 0) estado = 'Documentos con neto cero';
     else if (documentos_actual > 0) estado = 'Estable';
     return {
-      codigo: clean(item.codigo), cliente: clean(item.cliente), localidad: clean(item.localidad), pais: clean(item.pais), representanteActual: clean(item.representante_actual),
+      codigo: clean(item.codigo), cliente: clean(item.cliente), localidad: clean(item.localidad), pais: clean(item.pais), representanteActual: scope.role === 'comercial' && !scope.codrepres?.includes(clean(item.representante_actual)) ? '' : clean(item.representante_actual),
       representante: clean(item.representante), variosRepresentantes: item.varios_representantes === true, enCartera: item.en_cartera !== false,
       origenCartera: item.en_cartera === false ? 'Facturación histórica autorizada' : portfolioOrigin(item.representante_cartera ?? item.representante, scope), actual, anterior, documentos_actual, documentos_anterior, diferencia: diff,
       facturasSinImporte, sinImporteActual, sinImporteAnterior, importeParcial,
@@ -579,6 +590,10 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
   const XLSX = xlsx || (await import('xlsx-js-style')).default;
   const { filters, summary } = report;
   const definition = CATALOG[filters.type];
+  // English is enabled only for the customer-analysis workbook until other generators are localized.
+  const english = filters.type === 'analisis_clientes' && report.documentLanguage === 'en';
+  const language = english ? 'en' : 'es';
+  const label = value => clientReportLabel(value, language);
   const countrySuffix = filters.type === 'analisis_clientes' ? `${filters.pais ? ` · País: ${filters.pais}` : ''} · Actividad: ${activityName(filters.actividad)}` : ''; 
   const chartHelp = commercialChartDescriptions(report);
   const workbook = XLSX.utils.book_new();
@@ -609,7 +624,27 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
   };
   function addSheet(name, headers, rows, numeric = []) {
     // Se conserva la estructura de celdas del generador original: fila 3 encabezados, fila 4 datos.
-    const values = [[`CJM GROUP  /  ${name}`], [(descriptions[name] || definition.analyzes) + ` · ${filters.from} a ${filters.to}` + countrySuffix], headers, ...rows.map((row) => row.map(safeCell))];
+    const localizedDescription = english ? (clientReportSheetDescription(name, filters, language) || label(descriptions[name] || definition.analyzes)) : (descriptions[name] || definition.analyzes);
+    const suffix = english ? `${filters.pais ? ` · Country: ${filters.pais}` : ''} · Activity: ${label(activityName(filters.actividad))}` : countrySuffix;
+    const localizedRows = rows.map(row => {
+      if (!english) return row;
+      if (name === 'Resumen') return [label(row[0]), row[0] === 'AVISO: cifras parciales' ? `${summary.facturasSinImporte} invoices without gross amounts. Check the “Invoices without amounts” sheet.` : row[1]];
+      if (name === 'Guía') {
+        const [question, answer] = row;
+        let text = label(answer);
+        switch (question) {
+          case '¿Por qué dice PARCIAL?': text = `${summary.facturasSinImporte} invoices have no gross amount in CDI. Their amounts are excluded from totals. Sales figures and changes are therefore not final.`; break;
+          case '¿Qué facturas debo revisar?': text = `Open the “Invoices without amounts” sheet. Identify the customer, representative, series, number and date.${report.missingDetailsIncomplete ? ' WARNING: the issue list is incomplete; also check CDI.' : ''}`; break;
+          case '¿Qué significa «actual»?': text = `Sales from ${filters.from} to ${filters.to}. “Previous year” means the same dates in the previous financial year.`; break;
+          case 'País seleccionado': text = filters.pais || label('Todos los países autorizados'); break;
+        }
+        return [label(question), text];
+      }
+      if (name === 'Clientes') return row.map((value, i) => i === 6 || i === 7 ? label(value) : value);
+      if (name === 'Facturas sin importe') return row.map((value, i) => [3, 7, 8].includes(i) ? label(value) : value);
+      return row;
+    });
+    const values = [[`CJM GROUP  /  ${label(name)}`], [localizedDescription + ` · ${filters.from} ${english ? 'to' : 'a'} ${filters.to}` + suffix], headers.map(label), ...localizedRows.map(row => row.map(safeCell))];
     const sheet = XLSX.utils.aoa_to_sheet(values);
     const totalCols = headers.length;
     sheet['!cols'] = headers.map((heading, i) => {
@@ -724,7 +759,7 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
       `${summary.facturasSinImporte} facturas sin importe bruto. Revisa la hoja «Facturas sin importe».`]);
   }
   addSheet('Resumen', ['Lo que debes saber', 'Resultado'], summaryRows, [1]);
-  const common = (r) => [r.cliente, r.representanteNombre || representativeDisplayName(r.representante)];
+  const common = (r) => [r.cliente, clientReportRepresentative(r, r.representanteNombre || representativeDisplayName(r.representante), language)];
   const meetingDetails = {
     cartera: {
       headers: ['Cliente', 'Representante responsable', 'Facturación actual', 'Año anterior', 'Cambio', 'Variación (%)', 'Situación'],
@@ -761,7 +796,7 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
     addSheet('Facturas sin importe',
       ['Cliente', 'Código de cliente', 'Representante', 'Origen de cartera', 'Serie', 'Número', 'Fecha', 'Período', 'Motivo'],
       (report.missingInvoices || []).map(r => [r.cliente, r.clienteCodigo,
-        r.representanteNombre || representativeDisplayName(r.representante),
+        clientReportRepresentative(r, r.representanteNombre || representativeDisplayName(r.representante), language),
         r.origenCartera, r.serie, r.numero, r.fecha,
         r.periodo === 'anterior' ? 'Año anterior' : 'Actual', r.incidencia]));
   }
@@ -789,11 +824,13 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
     ['Importante', 'Facturación no significa dinero cobrado ni beneficio. La cartera refleja su asignación actual; las ventas se atribuyen al representante de la factura. No se convierten monedas; los datos no deben sumarse entre divisas distintas.'],
     ['¿Cómo se aplican los permisos?', 'Se respetan la cartera, los subrepresentantes y las restricciones de las series H/HH del usuario.'],
   ]);
-  addVisualChartSheet(XLSX, workbook, { title: commercialChartTitle(report),
+  const englishChart = english ? clientReportChartEnglish(report, chartHelp) : null;
+  addVisualChartSheet(XLSX, workbook, { title: englishChart?.title || commercialChartTitle(report),
     subtitle: summary.totalesParciales
-      ? `CIFRAS PARCIALES: ${summary.facturasSinImporte} facturas sin importe bruto. Consulta la hoja «Facturas sin importe».`
-      : chartHelp.easy,
-    notes:chartHelp.notes.slice(0,2),
+      ? (english ? `PARTIAL FIGURES: ${summary.facturasSinImporte} invoices without gross amounts. Check the “Invoices without amounts” sheet.` : `CIFRAS PARCIALES: ${summary.facturasSinImporte} facturas sin importe bruto. Consulta la hoja «Facturas sin importe».`)
+      : (englishChart?.easy || chartHelp.easy),
+    notes: englishChart?.notes || chartHelp.notes.slice(0,2),
+    translateLabel: label,
     mergeInto: filters.type === 'analisis_clientes' ? 'Resumen' : '',
     kind:chartHelp.chartMode,
     items: commercialReportChartItems(report) });
@@ -801,8 +838,14 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
   workbook.SheetNames = ['Resumen', 'Gráfico', 'Clientes', 'Facturas sin importe', 'Guía']
     .filter(name => workbook.SheetNames.includes(name));
   workbook.Workbook = { Views: [{ activeTab: 0 }] };
-  workbook.Props = { Title: definition.title, Subject: definition.analyzes, Author: 'CJM Group · Stock React', CreatedDate: new Date() };
+  if (english) {
+    const translatedSheets = {};
+    for (const name of workbook.SheetNames) translatedSheets[label(name)] = workbook.Sheets[name];
+    workbook.Sheets = translatedSheets;
+    workbook.SheetNames = workbook.SheetNames.map(label);
+  }
+  workbook.Props = { Title: label(definition.title), Subject: label(definition.analyzes), Author: 'CJM Group · Stock React', CreatedDate: new Date() };
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer', compression: true });
   const suffix = filters.representative ? `_${filters.representative.replace(/[^\w-]/g, '')}` : '';
-  return { buffer, filename: `CJM_Comercial_${filters.type}_${filters.from}_${filters.to}${suffix}${filters.type === 'analisis_clientes' && filters.pais ? `_${filters.pais}` : ''}.xlsx` };
+  return { buffer, filename: `CJM_Comercial_${filters.type}_${filters.from}_${filters.to}${suffix}${filters.type === 'analisis_clientes' && filters.pais ? `_${filters.pais}` : ''}${english ? '_en' : ''}.xlsx` };
 }

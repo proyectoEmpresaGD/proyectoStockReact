@@ -20,7 +20,7 @@ const create = (initial, fetchImpl) => {
 const oldToken = () => sign(clock.ms + 2 * 60_000);
 const nextToken = () => sign(clock.ms + 60 * 60_000);
 
-test('renueva cinco minutos antes de la caducidad y guarda el nuevo JWT', async () => {
+test('renueva quince minutos antes de la caducidad y guarda el nuevo JWT', async () => {
     const next = nextToken();
     let calls = 0;
     const { manager, store } = create({ token: oldToken(), refreshToken: 'refresh-A' }, async (url, init) => {
@@ -256,4 +256,31 @@ test('logout no se sustituye por las credenciales de un nuevo login', async () =
     const target = { location: { href: 'https://frontend.test/' }, fetch: async (_url, init) => { assert.equal(new Headers(init.headers).get('Authorization'), `Bearer ${old}`); return response(200); } };
     installAuthenticatedFetch(target, { ensureFreshToken: async () => assert.fail('logout no debe renovar'), refresh: async () => assert.fail('logout no debe reintentar') }, 'https://backend.test');
     await target.fetch('https://backend.test/api/auth/logout', { method:'POST', headers: { Authorization: `Bearer ${old}` } });
+});
+
+test('renueva con catorce minutos de margen y no con dieciséis', async () => {
+    let calls = 0;
+    const { manager } = create({ token: sign(clock.ms + 14 * 60_000), refreshToken: 'refresh-A' }, async () => { calls++; return response(200, { token: nextToken() }); });
+    assert.equal(await manager.ensureFreshToken(), nextToken());
+    assert.equal(calls, 1);
+    const later = sign(clock.ms + 16 * 60_000);
+    const other = create({ token: later, refreshToken: 'refresh-A' }, async () => { calls++; return response(500); });
+    assert.equal(await other.manager.ensureFreshToken(), later);
+    assert.equal(calls, 1);
+});
+
+test('un login sin refresh no conserva las credenciales de otra sesión', () => {
+    const { manager, store } = create({ token: oldToken(), refreshToken: 'refresh-A' }, async () => response(500));
+    manager.login(sign(clock.ms + 8 * 60 * 60_000, 11));
+    assert.equal(store.getItem('refreshToken'), null);
+});
+
+test('un error de renovación no altera el estado de un token que ya cambió', async () => {
+    let finish;
+    const { manager, store } = create({ token: oldToken(), refreshToken: 'refresh-A' }, () => new Promise(resolve => { finish = resolve; }));
+    const pending = manager.ensureFreshToken();
+    store.setItem('token', nextToken());
+    finish(response(503));
+    assert.equal(await pending, nextToken());
+    assert.equal(manager.getStatus(), 'ok');
 });

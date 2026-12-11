@@ -9,14 +9,16 @@ const css = read('src/styles/phase4-design.css');
 test('shortcuts stay outside KPI role gate, and indicators precede shortcuts', () => {
   assert.match(home, /<\/section>\s*\)\}\s*<section aria-labelledby="home-shortcuts-heading"/);
 });
-test('additional shortcuts use effective route permissions and reports are admin only', () => {
+test('additional shortcuts use effective route permissions and reports distinguish commercial and admin', () => {
   assert.match(home, /\]\.filter\(card => userCanAccessRoute\(user\?\.role, card.to, user\?\.route_access\)\)/);
   for (const route of ['/ferias','/agenda','/reservasTejido','/informes']) {
     assert.ok(home.includes(`to: '${route}'`));
     assert.equal(userCanAccessRoute('admin',route),true);
     assert.equal(userCanAccessRoute('',route),false);
   }
-  for (const role of ['comercial','almacen','ventas','administracion','decoandyou']) assert.equal(userCanAccessRoute(role,'/informes'),false);
+  assert.equal(userCanAccessRoute('comercial','/informes'),true);
+  assert.equal(userCanAccessRoute('comercial','/centro-informes'),false);
+  for (const role of ['almacen','ventas','administracion','decoandyou']) assert.equal(userCanAccessRoute(role,'/informes'),false);
 });
 test('loading and error cannot display current data badge', () => {
   assert.match(home, /!isLoading && !hasError && <span/);

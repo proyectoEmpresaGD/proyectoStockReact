@@ -17,8 +17,8 @@ export const AVAILABLE_ROUTES = [
     { path: '/gastos-pruebas', label: 'Gastos · Pruebas', individualAccess: false, showInPermissionEditor: false, accessNote: 'Exclusivo de administrador durante las pruebas' },
     { path: '/', label: 'Inicio' },
     { path: '/clients', label: 'Clientes' },
-    { path: '/informes', label: 'Centro de informes', individualAccess: false, accessNote: 'Exclusivo de administrador durante las pruebas.' },
-    { path: '/informes-comerciales', label: 'Mis informes comerciales', individualAccess: false, accessNote: 'Exclusivo de administrador durante las pruebas.' },
+    { path: '/informes', label: 'Centro de informes', individualAccess: false, accessNote: 'Administrador y comerciales con cartera autorizada.' },
+    { path: '/informes-comerciales', label: 'Mis informes comerciales', individualAccess: false, accessNote: 'Administrador y comerciales con cartera autorizada.' },
     // Permiso de datos de Clientes; no representa una página navegable.
     { path: '/clients/series-h-hh', label: 'Clientes · Ver facturas series H y HH', specialPermission: true },
     { path: '/ferias', label: 'Ferias · Contactos y pedidos' },
@@ -139,8 +139,6 @@ const DEFAULT_ROLE_DEFINITIONS = {
         routes: [
             '/',
             '/clients',
-            '/informes',
-            '/informes-comerciales',
             '/stock',
             '/catalogos',
             '/perfilusuario'
@@ -435,7 +433,8 @@ const roleCanAccessRoute = (roleName, path) => {
     if (normalizedRoleName === 'admin') return true;
 
     const normalizedPath = normalizePath(path);
-    if (['/informes', '/informes-comerciales', '/centro-informes'].some(route => normalizedPath === route || normalizedPath.startsWith(`${route}/`))) return false;
+    if (normalizedPath === '/centro-informes' || normalizedPath.startsWith('/centro-informes/')) return false;
+    if (['/informes', '/informes-comerciales'].some(route => normalizedPath === route || normalizedPath.startsWith(`${route}/`))) return normalizedRoleName === 'comercial';
     if (normalizedPath === '/gastos-pruebas' || normalizedPath.startsWith('/gastos-pruebas/')) return false;
 
     // Vacaciones mantiene su control individual específico en backend.
@@ -470,7 +469,8 @@ export const userCanAccessRoute = (roleName, path, routeAccess = {}) => {
     // La autenticación y el aislamiento del perfil se aplican en ProtectedRoute
     // y en /api/auth/me; aquí nunca se habilitan perfiles de terceros.
     if (normalizedPath === '/perfilusuario' || normalizedPath.startsWith('/perfilusuario/')) return true;
-    if (['/informes', '/informes-comerciales', '/centro-informes'].some(route => normalizedPath === route || normalizedPath.startsWith(`${route}/`))) return false;
+    if (normalizedPath === '/centro-informes' || normalizedPath.startsWith('/centro-informes/')) return false;
+    if (['/informes', '/informes-comerciales'].some(route => normalizedPath === route || normalizedPath.startsWith(`${route}/`))) return normalizedRoleName === 'comercial';
     if (normalizedPath === '/gastos-pruebas' || normalizedPath.startsWith('/gastos-pruebas/')) return false;
 
     // Vacaciones y Gestión de usuarios tienen reglas propias y no admiten

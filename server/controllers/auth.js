@@ -42,6 +42,11 @@ const SYSTEM_ROLES = [
     'contabilidad',
 ];
 
+// Duraciones finitas; la revocación sigue comprobándose en cada petición.
+const ACCESS_TOKEN_TTL = '8h';
+const REFRESH_TOKEN_TTL = '14d';
+const REFRESH_ROTATION_WINDOW_SECONDS = 48 * 60 * 60;
+
 const MAX_ROLE_LENGTH = Number(process.env.MAX_ROLE_LENGTH || 30);
 
 
@@ -182,13 +187,13 @@ export class AuthController {
                     route_access: user.route_access || {},
                 },
                 process.env.JWT_SECRET,
-                { expiresIn: '1h' }
+                { expiresIn: ACCESS_TOKEN_TTL }
             );
 
             const refreshToken = jwt.sign(
                 { id: user.id, sid, kind: 'refresh' },
                 process.env.JWT_REFRESH_SECRET,
-                { expiresIn: '7d' }
+                { expiresIn: REFRESH_TOKEN_TTL }
             );
 
             await UserModel.storeRefreshToken(user.id, sessionRecord(sid, refreshToken));
@@ -319,18 +324,18 @@ export class AuthController {
                     route_access: user.route_access || {},
                 },
                 process.env.JWT_SECRET,
-                { expiresIn: '1h' }
+                { expiresIn: ACCESS_TOKEN_TTL }
             );
 
             // Extender el refresh SOLO si aún existe una sesión válida y
-            // está a menos de 24 h de su vencimiento. Una sesión inactiva
+            // está a menos de 48 h de su vencimiento. Una sesión inactiva
             // caduca normalmente; no existe un refresh permanente.
             let rotatedRefreshToken;
-            if (decoded.exp - Math.floor(Date.now() / 1000) <= 24 * 60 * 60) {
+            if (decoded.exp - Math.floor(Date.now() / 1000) <= REFRESH_ROTATION_WINDOW_SECONDS) {
                 rotatedRefreshToken = jwt.sign(
                     { id: user.id, sid: decoded.sid, kind: 'refresh', nonce: randomBytes(16).toString('hex') },
                     process.env.JWT_REFRESH_SECRET,
-                    { expiresIn: '7d' }
+                    { expiresIn: REFRESH_TOKEN_TTL }
                 );
                 const rotated = await UserModel.rotateRefreshToken(user.id, sessionRecord(decoded.sid, refreshToken), sessionRecord(decoded.sid, rotatedRefreshToken));
                 if (!rotated) {
