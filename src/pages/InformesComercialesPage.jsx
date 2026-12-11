@@ -301,7 +301,7 @@ function CommercialReportsWorkspace({ embedded, access, token }) {
     const previewId = file ? null : previewGate.current.begin(controller);
     const timeout = window.setTimeout(() => controller.abort(), 90000);
     const requestParams = params();
-    if (format === 'excel' && type === 'analisis_clientes') requestParams.set('language', documentLanguage);
+    if (format !== 'preview') requestParams.set('language', documentLanguage);
     for (const [key, value] of Object.entries(overrideFilters)) requestParams.set(key, value);
     try {
       const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/commercial-reports/${format}?${requestParams.toString()}`, {
@@ -474,13 +474,13 @@ function CommercialReportsWorkspace({ embedded, access, token }) {
         {selectedClient && <button className="mt-2 text-xs underline" type="button" onClick={clear}>Quitar cliente seleccionado</button>}
       </div>}
       <p className="mt-4 text-xs text-slate-600">Filtros activos: {from} a {to} · {cartera === 'propia' ? 'Cartera propia' : 'Cartera autorizada'}{provinceMode ? ` · ${provincia ? `Provincia ${provincias.find(r=>r.codigo===provincia)?.nombre || provincia}` : 'Todas las provincias de España'}` : pais && hasCountryFilter ? ` · País ${paises.find(r=>r.codigo===pais)?.nombre || pais}` : ''}{selectedClient ? ` · Cliente ${selectedClient}` : ''}{isProductType(type) ? ` · Ranking por ${orden}` : ''} · Comparado con el año anterior.</p>
-      {type === 'analisis_clientes' && <div className="mt-4 max-w-sm">
-        <label htmlFor="commercial-document-language" className="block text-sm font-semibold text-slate-700">{t('Idioma del Excel')}</label>
+      <div className="mt-4 max-w-sm">
+        <label htmlFor="commercial-document-language" className="block text-sm font-semibold text-slate-700">{t('Idioma del informe')}</label>
         <select id="commercial-document-language" className={`mt-1 ${inputClass}`} value={documentLanguage} onChange={e => setDocumentLanguageOverride(e.target.value)} disabled={busy || downloading}>
           <option value="es">Español</option><option value="en">English</option>
         </select>
-        <p className="mt-1 text-xs text-slate-600">{t('El PDF y los demás informes siguen disponibles en español.')}</p>
-      </div>}
+        <p className="mt-1 text-xs text-slate-600">{t('Elige el idioma del documento Excel o PDF.')}</p>
+      </div>
       <div className="mt-5 flex flex-wrap gap-3">
         <button type="button" onClick={() => {setActivityDetail(null); request('preview');}} disabled={busy || downloading || !datesValid || (type === 'analisis_clientes' && (loadingPaises || !!errorPaises)) || (type === 'articulos_cliente' && !selectedClient)}
           className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><FiRefreshCcw />{busy ? 'Consultando…' : 'Ver informe'}</button>

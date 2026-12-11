@@ -1,3 +1,4 @@
+import * as reportDocumentLanguage from '../services/reportDocumentLanguage.js';
 import * as clientReportLanguage from '../services/clientReportLanguage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import { addVisualChartSheet, addMonthlyComparisonChartSheet } from '../services
 import { excelReportNumberFormat } from '../../shared/reportNumberFormat.js';
 import { reportYearVariance, varianceReadingNote } from '../../shared/reportYearVariance.js';
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
-import { commercialReportChartItems, commercialChartTitle } from '../services/commercialReportPdf.js';
+import { createCommercialPdf, commercialReportChartItems, commercialChartTitle } from '../services/commercialReportPdf.js';
 
 // Pruebas de las consultas y resultados con DB falsa; no se necesita CDI ni PostgreSQL.
 const code = fs.readFileSync(new URL('../services/commercialGeoReportsService.js', import.meta.url), 'utf8');
@@ -15,6 +16,7 @@ const u = { role: 'comercial', codrepre: '07', codrepres: ['07', '09'] };
 class CommercialReportError extends Error { constructor(message,status=400,code='COMMERCIAL_REPORT_ERROR') {super(message);this.status=status;this.code=code;} }
 const stub = {
   './clientReportLanguage.js': clientReportLanguage,
+  './reportDocumentLanguage.js': reportDocumentLanguage,
   './reportVisuals.js': {addVisualChartSheet, addMonthlyComparisonChartSheet},
   '../../shared/reportNumberFormat.js': { excelReportNumberFormat },
   '../../shared/reportYearVariance.js': { reportYearVariance, varianceReadingNote },
@@ -1173,3 +1175,23 @@ test('Excel geográfico neutraliza prefijos invisibles en datos de clientes y pr
   assert.equal(sheets.Detalle.C4.t,'n');
   assert.equal(sheets.Detalle['!autofilter'].ref,'A3:F4');
 });
+
+for(const type of ['paises','provincias','articulos_pais','articulos_cliente']) {
+  test(`Localización comercial ${type}: Excel y PDF conservan los datos`,async()=>{
+    const col=n=>{let i=n+1,result='';while(i){i--;result=String.fromCharCode(65+i%26)+result;i=Math.floor(i/26);}return result;};
+    const xlsx={utils:{book_new:()=>({SheetNames:[],Sheets:{}}),encode_col:col,encode_cell:({r,c})=>`${col(c)}${r+1}`,aoa_to_sheet:values=>{const sh={};values.forEach((row,r)=>row.forEach((v,c)=>{sh[`${col(c)}${r+1}`]={v,t:typeof v==='number'?'n':'s'};}));return sh;},book_append_sheet:(wb,sh,name)=>{wb.SheetNames.push(name);wb.Sheets[name]=sh;}},write:wb=>Buffer.from(JSON.stringify(wb))};
+    const f={...filters,type,pais:type==='provincias'?'ES':'',cliente:type==='articulos_cliente'?'C1':''};
+    const data=type.startsWith('articulos')?service.prepareProductsReport([{pais:'ES',cliente:'Resumen',cliente_codigo:'C1',representante:'07',articulo:'Cliente',descripcion:'Resumen',marca:'CJM',unidades:2,importe:140,lineas:1,marcas_ambiguas:0,cabeceras_ambiguas:1,incompletas:0}],f,{ownerRepresentative:'07'}):service.prepareGeographyReport([{pais:'ES',provincia:'28',representante:'07',actual:125.5,anterior:100,clientes_cartera:1,clientes_sin_actual:0,clientes_sin_anterior:0,clientes_sin_ambos:0,documentos_actual:1,documentos_anterior:1}],f,{ownerRepresentative:'07'});
+    const report={...data,filters:f};
+    const [a,b]=await Promise.all(['es','en'].map(documentLanguage=>service.createCommercialGeoExcel({...report,documentLanguage},{xlsx})));
+    const es=JSON.parse(a.buffer),en=JSON.parse(b.buffer);
+    assert.deepEqual(en.SheetNames,es.SheetNames.map(n=>reportDocumentLanguage.documentLabel(n,'en')));
+    const numeric=sh=>Object.values(sh).filter(c=>c?.t==='n').map(c=>c.v);
+    for(const [i,n] of es.SheetNames.entries())assert.deepEqual(numeric(en.Sheets[en.SheetNames[i]]),numeric(es.Sheets[n]),n);
+    if(type.startsWith('articulos'))assert.ok(Object.values(en.Sheets.Detail).some(c=>c?.v==='Resumen'));
+    let pdf; class LocalPdf {constructor(){pdf=this;this.pages=1;this.texts=[];}addPage(){this.pages++;}setPage(){}getNumberOfPages(){return this.pages;}setFillColor(){}rect(){}setFont(){}setFontSize(){}setTextColor(){}setDrawColor(){}line(){}addImage(){}text(v){this.texts.push(v);}splitTextToSize(v){return [v];}output(){return new Uint8Array([37,80,68,70,45]).buffer;}}
+    const output=await createCommercialPdf({...report,documentLanguage:'en'},{PdfClass:LocalPdf});
+    assert.match(output.filename,/_en\.pdf$/);
+    assert.ok(pdf.texts.flat().some(t=>/Sales|Top-selling|Best-selling|products/i.test(String(t))));
+  });
+}

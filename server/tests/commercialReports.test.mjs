@@ -1,3 +1,4 @@
+import * as reportDocumentLanguage from '../services/reportDocumentLanguage.js';
 import * as clientReportLanguage from '../services/clientReportLanguage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import { addVisualChartSheet, addMonthlyComparisonChartSheet } from '../services
 import { excelReportNumberFormat } from '../../shared/reportNumberFormat.js';
 import { reportYearVariance, varianceReadingNote } from '../../shared/reportYearVariance.js';
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
-import { commercialReportChartItems, commercialChartTitle } from '../services/commercialReportPdf.js';
+import { createCommercialPdf, commercialReportChartItems, commercialChartTitle } from '../services/commercialReportPdf.js';
 
 // Se prueba el servicio real aislando conectores externos: las pruebas funcionan sin PostgreSQL.
 const code = fs.readFileSync(new URL('../services/commercialReportsService.js', import.meta.url), 'utf8');
@@ -23,6 +24,7 @@ const normalize = (user) => user?.username === 'DECOANDYOU'
   : { codclien: undefined, codrepres: [...new Set([user.codrepre, ...(user.codrepres || [])].filter(Boolean))] };
 const imported = {
   './clientReportLanguage.js': clientReportLanguage,
+  './reportDocumentLanguage.js': reportDocumentLanguage,
   './reportVisuals.js': {addVisualChartSheet, addMonthlyComparisonChartSheet},
   '../../shared/reportNumberFormat.js': { excelReportNumberFormat },
   '../../shared/reportYearVariance.js': {reportYearVariance, varianceReadingNote},
@@ -763,3 +765,16 @@ test('English client analysis workbook translates generated cells, preserves nam
   const emptyBook=JSON.parse((await service.createCommercialExcel({...empty,documentLanguage:'en'},{xlsx})).buffer);
   assert.ok(strings(emptyBook.Sheets.Summary).includes('No results for the selected filters.'));
 });
+
+for(const type of ['analisis_clientes','cartera','evolucion','sin_facturacion','principales']) {
+  test(`Localización PDF comercial ${type}: contenido y datos originales`,async()=>{
+    const f=service.parseCommercialFilters({from:'2026-01-01',to:'2026-11-23',type});
+    const scope=service.resolveCommercialScope(realUsers.maria,f);
+    const prepared=service.makeCommercialReport([{codigo:'00123',cliente:'Resumen',representante:'07',pais:'FR',actual:type==='sin_facturacion'?0:120.25,anterior:100,documentos_actual:type==='sin_facturacion'?0:1,documentos_anterior:1,ultima_fecha:'2026-05-05'}],f,scope);
+    let pdf; class LocalPdf {constructor(){pdf=this;this.pages=1;this.texts=[];}addPage(){this.pages++;}setPage(){}getNumberOfPages(){return this.pages;}setFillColor(){}rect(){}setFont(){}setFontSize(){}setTextColor(){}setDrawColor(){}line(){}addImage(){}text(v){this.texts.push(v);}splitTextToSize(v){return [v];}output(){return new Uint8Array([37,80,68,70,45]).buffer;}}
+    const out=await createCommercialPdf({...prepared,filters:f,documentLanguage:'en'},{PdfClass:LocalPdf});
+    assert.match(out.filename,/_en\.pdf$/);
+    assert.ok(pdf.texts.flat().some(t=>/Customer|portfolio|customers/i.test(String(t))));
+    assert.ok(pdf.texts.flat().some(t=>String(t).includes('Resumen')));
+  });
+}

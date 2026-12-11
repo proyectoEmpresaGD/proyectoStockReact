@@ -1,3 +1,4 @@
+import { useLanguage } from '../i18n/LanguageContext.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FiArrowLeft, FiCheckCircle, FiDownload, FiFileText, FiInfo, FiLock, FiShield, FiSliders, FiX } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
@@ -16,6 +17,9 @@ const modeNames = { bruto: 'Importe bruto del ERP', total: 'Total factura (con I
 
 export default function CentroInformesPage({ embedded = false }) {
   const { user, token } = useAuthContext();
+  const { language, t } = useLanguage();
+  const [documentLanguageOverride,setDocumentLanguageOverride] = useState(null);
+  const documentLanguage = documentLanguageOverride ?? language;
   const role = String(user?.role || '').trim().toLowerCase();
   const authorized = role === 'admin';
   const [selected, setSelected] = useState('resumen_contable');
@@ -113,7 +117,7 @@ export default function CentroInformesPage({ embedded = false }) {
     downloadRef.current = controller;
     setStatus({ downloading: true, error: '', success: '' });
     try {
-      const params = { type: selected, from, to, amountMode, businessUnit };
+      const params = { type: selected, from, to, amountMode, businessUnit, language:documentLanguage };
       if (compareEnabled && compareYear && (selected === 'integral' || selected === 'resumen_contable')) params.compareYear = compareYear;
       if (selected === 'registro' && documentType === 'ordinary') params.documentType = documentType;
       if (series.length) params.series = series;
@@ -205,6 +209,13 @@ export default function CentroInformesPage({ embedded = false }) {
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold"><FiSliders className="text-slate-500" /> Configuración</h2>
 
+            <div className="mb-4 max-w-sm">
+              <label htmlFor="analytics-document-language" className={labelClass}>{t('Idioma del informe')}</label>
+              <select id="analytics-document-language" className={inputClass} value={documentLanguage} onChange={e=>setDocumentLanguageOverride(e.target.value)} disabled={status.downloading}>
+                <option value="es">Español</option><option value="en">English</option>
+              </select>
+              <p className="mt-1 text-xs text-slate-600">{t('Elige el idioma del documento Excel o PDF.')}</p>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label><span className={labelClass}>Desde</span><input className={inputClass} type="date" value={from} onChange={(e) => { setFrom(e.target.value); setCompareYear(''); }} /></label>
               <label><span className={labelClass}>Hasta</span><input className={inputClass} type="date" value={to} onChange={(e) => { setTo(e.target.value); setCompareYear(''); }} /></label>

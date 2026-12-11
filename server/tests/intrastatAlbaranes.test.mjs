@@ -8,6 +8,7 @@ import { readIntrastatInput } from '../utils/intrastatInput.js';
 import { parseIntrastatRowsIsolated } from '../utils/intrastatParseIsolated.mjs';
 import { validateIntrastatFile } from '../../shared/intrastatFileValidation.js';
 import * as domain from '../utils/intrastatDomain.js';
+import { descripcionNcPorPeriodo } from '../utils/intrastatNomenclatura.js';
 
 const controllerSource = await readFile(new URL('../controllers/intrastat.js', import.meta.url), 'utf8');
 const classSource = controllerSource.slice(controllerSource.indexOf('export class ')).replace(/^export /, '');
@@ -49,6 +50,7 @@ async function generate(file, tipo, database, name = 'albaranes.xlsx') {
         ...domain, XLSX, IntrastatModel: database, validateIntrastatFile,
         readIntrastatInput, adaptIntrastatAlbaranes, intrastatAlbaranLineKey,
         getPortesProductCodes: () => ['PORTES84'],
+        descripcionNcPorPeriodo,
         process: { env: {} }, console,
     });
     let status = 200;
@@ -112,6 +114,7 @@ test('Ventas XLSX conserva duplicados reales, evita recuperar la misma línea do
     assert.equal(rows.length, 2);
     assert.equal(rows[0].FACTURA, 'A-000301');
     assert.equal(rows[0]['CODIGO DE LAS MERCANCÍAS '], '49111010');
+    assert.match(rows[0].DESCRIPCION_MERCANCIA, /Catálogos comerciales/);
     assert.equal(rows[0]['IMPORTE FACTURA'], 10.5);
     assert.equal(rows[0]['MASA NETA EN KG'], 2.343);
     assert.equal(rows[0]['UNIDADES SUPLEMENTARIAS'], 1.234);
@@ -242,6 +245,7 @@ test('Compras genera el mismo Excel con la entrada nueva y la histórica del mis
             return { 'A-000301': [{
                 codseralbcompra: '  ', nalbcompra: '0012', linea: '1', codprodu: 'PROD01',
                 importeFacturado: 20, pesoMedio: 0.6, masaNeta: 3, unidadesSuplementarias: 1.23,
+                codintrastat: '49111010',
             }] };
         },
         async getImportesExtraByFacturaCompra() { return {}; },
@@ -266,6 +270,7 @@ test('Compras genera el mismo Excel con la entrada nueva y la histórica del mis
     assert.equal(rows[0]['IMPORTE FACTURA'], 22);
     assert.equal(rows[0]['MASA NETA EN KG'], 3);
     assert.equal(rows[0]['UNIDADES SUPLEMENTARIAS'], 1.23);
+    assert.match(rows[0].DESCRIPCION_MERCANCIA, /Catálogos comerciales/);
     const issues = payload.incidenciasAlbaranes;
     assert.equal(issues.length, 3);
     assert.match(issues[1]['Revisión de la importación'], /fuera del mes/);
@@ -375,4 +380,13 @@ test('distingue Ventas y Compras, evita imputar duplicados sin respaldo y deja p
     const csv = readIntrastatInput(Buffer.from('FACTURA;IMPORTE FACTURADO\nA-000301;10,20'), true);
     assert.equal(await adaptIntrastatAlbaranes(csv.rows, 'ventas', '', () => assert.fail('Consulta inesperada')), null);
     assert.equal(csv.rows[0]['IMPORTE FACTURADO'], '10,20');
+});
+
+test('la nomenclatura respeta la edición y conserva los ceros iniciales', () => {
+    assert.match(descripcionNcPorPeriodo('0101 21 00', '2026-11'), /Reproductores de raza pura/);
+    assert.match(descripcionNcPorPeriodo('54077300', '2026-01'), /filamentos sintéticos/);
+    assert.equal(descripcionNcPorPeriodo('0101210000', '2026-11'), '');
+    assert.equal(descripcionNcPorPeriodo('54077300', '2027-01'), '');
+    assert.equal(descripcionNcPorPeriodo('54077300', '2026-13'), '');
+    assert.equal(descripcionNcPorPeriodo('54077300', ''), '');
 });

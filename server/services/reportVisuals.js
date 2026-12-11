@@ -127,12 +127,12 @@ export function addVisualChartSheet(XLSX, wb, {
  * Se conserva el orden cronológico que entrega el informe y sus signos originales. */
 export function addMonthlyComparisonChartSheet(XLSX, wb, {
   name = 'Gráfico mensual', title = 'Ventas mes a mes', subtitle = '', months = [],
-  currentLabel = 'Año actual', previousLabel = 'Año anterior', notes = [], includeVariation = false, maxMonths = 12,
+  currentLabel = 'Año actual', previousLabel = 'Año anterior', notes = [], includeVariation = false, maxMonths = 12, translateLabel = value => value,
 } = {}) {
   const rows = (months || []).slice(0, maxMonths).map(item => {
     const actualValue = currentReportedValue(item);
     return {
-      mes: safe(item.mes || item.label || ''),
+      mes: safe(translateLabel(item.mes || item.label || '')),
       // También el ejercicio actual puede carecer de dato: distinto de un cero informado.
       actual: hasReportedValue(actualValue) ? finite(actualValue) : null,
       anterior: hasReportedValue(item.anterior) ? finite(item.anterior) : null,
@@ -141,7 +141,7 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
   });
   const compared = rows.some(row => row.anterior !== null);
   const values = [[`CJM GROUP / ${title}`], [subtitle], [],
-    ['Mes', currentLabel, ...(compared ? [previousLabel, 'Diferencia', ...(includeVariation ? ['Variación (%)'] : [])] : []), 'Visual del mes']];
+    [translateLabel('Mes'), translateLabel(currentLabel), ...(compared ? [translateLabel(previousLabel), translateLabel('Diferencia'), ...(includeVariation ? [translateLabel('Variación (%)')] : [])] : []), translateLabel('Visual del mes')]];
   const barStart = compared ? (includeVariation ? 5 : 4) : 2;
   const seg = 16;
   for (const row of rows) {
@@ -149,7 +149,7 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
       row.actual === null || row.anterior === null ? '' : row.actual - row.anterior,
       ...(includeVariation ? [row.actual === null || row.anterior === null ? '' : row.variacion ?? ''] : [])] : [])]);
   }
-  if (!rows.length) values.push(['No hay datos mensuales para las fechas elegidas']);
+  if (!rows.length) values.push([translateLabel('No hay datos mensuales para las fechas elegidas')]);
   const notesStart = values.length;
   if (notes.length) { values.push([]); for (const note of notes) values.push([safe(note[0]), safe(note[1])]); }
   const sh = XLSX.utils.aoa_to_sheet(values.map(row => row.map(cell => typeof cell === 'string' ? safe(cell) : cell)));
@@ -205,18 +205,21 @@ export function addMonthlyComparisonChartSheet(XLSX, wb, {
 export async function buildReportPdf({
   title, period, summary = [], summaryLimit = 6, chart = [], chartTitle = 'Principales resultados', chartDescription = '', monthlyDescription = '',
   monthly = [], rows = [], columns = [], interpretation = '', limitations = '', readingTips = [],
-  scope = '', metric = 'importe', auditRows = [], auditColumns = [], auditTotal = 0, auditIncomplete = false, showChart = true, detailLimit = 20, brandLogos = [],
+  scope = '', metric = 'importe', documentLanguage = 'es', translateLabel = value => value, auditRows = [], auditColumns = [], auditTotal = 0, auditIncomplete = false, showChart = true, detailLimit = 20, brandLogos = [],
 }, { PdfClass } = {}) {
   let Constructor = PdfClass;
   if (!Constructor) { const js = await import('jspdf'); Constructor = js.jsPDF || js.default?.jsPDF || js.default; }
   const doc = new Constructor({unit:'mm',format:'a4',compress:true});
+  const en = documentLanguage === 'en';
+  const l = translateLabel;
+  const formatNumber = (value, decimals=2) => en ? new Intl.NumberFormat('en-GB',{maximumFractionDigits:decimals,useGrouping:true}).format(value) : spanish(value,decimals);
   const W=210, H=297, L=17, R=17; let y=0, page=0;
   const colors={navy:[23,56,77],teal:[20,125,130],blue:[104,134,159],red:[187,90,82],muted:[90,110,126],light:[239,245,247]};
   const text=(v)=>String(v ?? '').replace(/[\u2013\u2014]/g,'-').replace(/[\u201c\u201d]/g,'"').replace(/\u2022/g,'-').replace(/€/g,'EUR').replace(/[^\x20-\xff]/g,'?');
   const rgb=(value)=>doc.setTextColor(...value);
   function newPage(){if(page)doc.addPage();page++;y=20;doc.setFillColor(...colors.navy);doc.rect(0,0,W,13,'F');
     doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(255,255,255);doc.text('CJM GROUP  /  STOCK REACT',L,8.7);
-    doc.setDrawColor(220,232,238);doc.line(L,H-17,W-R,H-17);doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.muted);doc.text(metric==='cantidad'?'Informe de artículos facturados desde CDI':'Informe generado desde CDI - sin conversión de divisas',L,H-12);}
+    doc.setDrawColor(220,232,238);doc.line(L,H-17,W-R,H-17);doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.muted);doc.text(l(metric==='cantidad'?'Informe de artículos facturados desde CDI':'Informe generado desde CDI - sin conversión de divisas'),L,H-12);}
   function ensure(mm=15){if(y+mm>H-24)newPage();}
   function heading(v){ensure(15);doc.setFont('helvetica','bold');doc.setFontSize(13);rgb(colors.navy);doc.text(text(v),L,y);y+=9;}
   function paragraph(v,max=166){doc.setFont('helvetica','normal');doc.setFontSize(9);rgb(colors.muted);const lines=doc.splitTextToSize(text(v),max);for(const line of lines){ensure(5);doc.text(line,L,y);y+=4.5;}y+=3;}
@@ -233,7 +236,7 @@ export async function buildReportPdf({
     } y+=21;
   }
   if (readingTips.length) {
-    heading('Qué debes saber');
+    heading(l('Qué debes saber'));
     for (const [question, answer] of readingTips.slice(0, 2)) {
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); rgb(colors.navy);
       ensure(7); doc.text(text(question), L, y); y += 5;
@@ -241,10 +244,10 @@ export async function buildReportPdf({
     }
     // El PDF se lee sin recorrer un manual: las explicaciones detalladas permanecen en Excel.
   }
-  heading('Indicadores principales');
+  heading(l('Indicadores principales'));
   for(const [label,value] of summary.slice(0, Math.min(12, Math.max(0, summaryLimit)))){
     ensure(9);doc.setFillColor(...colors.light);doc.rect(L,y-4,W-L-R,8,'F');doc.setFontSize(9);doc.setFont('helvetica','normal');rgb(colors.navy);
-    doc.text(text(limitLabel(label,60)),L+3,y+1);doc.setFont('helvetica','bold');doc.text(typeof value==='number' ? spanish(value) + (/\(%\)/.test(label) ? ' %' : '') : text(value),W-R-3,y+1,{align:'right'});y+=9;
+    doc.text(text(limitLabel(label,60)),L+3,y+1);doc.setFont('helvetica','bold');doc.text(typeof value==='number' ? formatNumber(value) + (/\(%\)/.test(label) ? ' %' : '') : text(value),W-R-3,y+1,{align:'right'});y+=9;
   }
   function drawBars(items, name, {units=metric}={}){
     heading(name); if (chartDescription) paragraph(chartDescription); const data=items.slice(0,10).map(v=>({
@@ -253,8 +256,8 @@ export async function buildReportPdf({
     const available=data.filter(d=>d.value!==null);
     const scale=Math.max(...available.map(d=>Math.abs(d.value)),0);
     const diverging = data.some(d=>d.value<0);
-    if(!available.length){paragraph('No hay cifras disponibles para representar con los filtros elegidos.');return;}
-    if(!scale){paragraph('No hay valores distintos de cero para representar con los filtros elegidos.');return;}
+    if(!available.length){paragraph(l('No hay cifras disponibles para representar con los filtros elegidos.'));return;}
+    if(!scale){paragraph(l('No hay valores distintos de cero para representar con los filtros elegidos.'));return;}
     const rowH=9.1;ensure(Math.min(110,data.length*rowH+18));
     for(const item of data){ensure(rowH+2);
       doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.navy);doc.text(text(item.label),L,y+4.4);
@@ -265,17 +268,17 @@ export async function buildReportPdf({
         const span=item.value>=0?end-mid:mid-x0, width=Math.max(1,Math.abs(item.value)/scale*span);
         doc.setFillColor(...(item.value<0?colors.red:colors.teal));doc.rect(item.value<0?mid-width:mid,y,width,6.5,'F');
       }
-      doc.setFontSize(7.3);rgb(colors.muted);doc.text(item.value === null ? 'Sin dato'
-        : spanish(item.value,units==='cantidad'?3:units==='recuento'?0:2),W-R,y+4.5,{align:'right'});y+=rowH;
+      doc.setFontSize(7.3);rgb(colors.muted);doc.text(item.value === null ? l('Sin dato')
+        : formatNumber(item.value,units==='cantidad'?3:units==='recuento'?0:2),W-R,y+4.5,{align:'right'});y+=rowH;
     }
     y+=5;
   }
   function drawMonths(values){
-    heading('Evolución mensual'); if (monthlyDescription) paragraph(monthlyDescription); const data=values.slice(0,12);
-    if(!data.length){paragraph('No hay evolución mensual disponible para este informe.');return;}
+    heading(l('Evolución mensual')); if (monthlyDescription) paragraph(monthlyDescription); const data=values.slice(0,12);
+    if(!data.length){paragraph(l('No hay evolución mensual disponible para este informe.'));return;}
     const hasCurrent = data.some(r=>hasReportedValue(currentReportedValue(r)));
     const hasPrevious = data.some(r=>hasReportedValue(r.anterior));
-    if(!hasCurrent && !hasPrevious){paragraph('No hay cifras mensuales disponibles para los filtros seleccionados.');return;}
+    if(!hasCurrent && !hasPrevious){paragraph(l('No hay cifras mensuales disponibles para los filtros seleccionados.'));return;}
     ensure(81);const x1=L+18,x2=W-R-5,top=y+4,height=55;
     const numbers=data.flatMap(r=>[...(hasReportedValue(currentReportedValue(r))?[finite(currentReportedValue(r))]:[]),...(hasReportedValue(r.anterior)?[finite(r.anterior)]:[])]);
     const lo=Math.min(0,...numbers),hi=Math.max(0,...numbers);const range=hi-lo||1;
@@ -285,50 +288,50 @@ export async function buildReportPdf({
       const item=data[i],width=(x2-x1)/data.length*.25; const val=finite(currentReportedValue(item)),base=yy(0),target=yy(val);
       if(hasReportedValue(currentReportedValue(item)) && val!==0){doc.setFillColor(...(val<0?colors.red:colors.teal));doc.rect(xx(i)-width,Math.min(base,target),width,Math.max(0.7,Math.abs(target-base)),'F');}
       if(hasReportedValue(item.anterior)){const prev=finite(item.anterior),end=yy(prev);if(prev!==0){doc.setFillColor(...(prev<0?colors.red:colors.blue));doc.rect(xx(i)+1,Math.min(base,end),width,Math.max(0.7,Math.abs(end-base)),'F');}}
-      doc.setFontSize(7.2);rgb(colors.muted);doc.text(text(item.label||item.mes||'' ).slice(0,3),xx(i),top+height+5,{align:'center'});
+      doc.setFontSize(7.2);rgb(colors.muted);doc.text(text(l(item.label||item.mes||'')).slice(0,3),xx(i),top+height+5,{align:'center'});
     }
     y=top+height+12;
-    doc.setFontSize(8);if(hasCurrent){rgb(colors.teal);doc.text('Actual',L+4,y);} if(hasPrevious){rgb(colors.blue);doc.text('Anterior',L+34,y);}
-    if(numbers.some(value=>value<0)){rgb(colors.red);doc.setFontSize(7.5);doc.text('Rojo: valor negativo',L+68,y);}y+=9;
+    doc.setFontSize(8);if(hasCurrent){rgb(colors.teal);doc.text(l('Actual'),L+4,y);} if(hasPrevious){rgb(colors.blue);doc.text(l('Anterior'),L+34,y);}
+    if(numbers.some(value=>value<0)){rgb(colors.red);doc.setFontSize(7.5);doc.text(l('Rojo: valor negativo'),L+68,y);}y+=9;
   }
   if(monthly?.length)drawMonths(monthly);
   if(showChart && chart?.length)drawBars(chart,chartTitle);
-  else if(showChart) {heading(chartTitle);paragraph('Sin datos para representar con los filtros seleccionados.');}
+  else if(showChart) {heading(chartTitle);paragraph(l('Sin datos para representar con los filtros seleccionados.'));}
   if(columns.length){
-    heading('Detalle principal');const visible=rows.slice(0, Math.max(0, Math.min(20, detailLimit)));const usable=W-L-R;
+    heading(l('Detalle principal'));const visible=rows.slice(0, Math.max(0, Math.min(20, detailLimit)));const usable=W-L-R;
     const colWidth=usable/columns.length;doc.setFontSize(7.4);doc.setFont('helvetica','bold');rgb(colors.navy);
     ensure(9);columns.forEach((col,i)=>doc.text(text(limitLabel(col.label,Math.max(10,Math.floor(colWidth/2.15)))),L+i*colWidth,y));y+=6;
     for(const row of visible){ensure(7);doc.setFont('helvetica','normal');doc.setFontSize(7.4);rgb(colors.text||colors.navy);
-      columns.forEach((col,i)=>{const value=row[col.key];const formatted=typeof value==='number'?spanish(value, /cantidad|unidades/i.test(col.label || '') ? 3 : /facturas|clientes|número|incidencias/i.test(col.label || '') ? 0 : 2) + (/\(%\)/.test(col.label || '') ? ' %' : '') : value == null && /\(%\)/.test(col.label || '') ? '—' : text(value);
+      columns.forEach((col,i)=>{const value=row[col.key];const formatted=typeof value==='number'?formatNumber(value, /cantidad|unidades|quantity|qty/i.test(col.label || '') ? 3 : /facturas|clientes|número|incidencias|invoices|customers|number|issues/i.test(col.label || '') ? 0 : 2) + (/\(%\)/.test(col.label || '') ? ' %' : '') : value == null && /\(%\)/.test(col.label || '') ? '—' : text(value);
         doc.text(text(limitLabel(formatted,Math.max(10,Math.floor(colWidth/2.15)))),L+i*colWidth,y);});y+=6.5;
     }
-    if(rows.length>visible.length)paragraph(`El PDF presenta ${visible.length} de ${rows.length} filas. El Excel incluye el detalle completo autorizado.`);
+    if(rows.length>visible.length)paragraph(en?`The PDF shows ${visible.length} of ${rows.length} rows. Excel contains the full authorized detail.`:`El PDF presenta ${visible.length} de ${rows.length} filas. El Excel incluye el detalle completo autorizado.`);
   }
   if(auditTotal > 0) {
-    heading(`REVISIÓN OBLIGATORIA · ${auditTotal} facturas sin importe`);
-    paragraph('Los importes mostrados anteriormente son PARCIALES: se han sumado las facturas con importe válido y se han dejado pendientes de revisión los documentos siguientes. No se ha convertido un importe nulo en cero.');
+    heading(en?`REVIEW REQUIRED · ${auditTotal} invoices without amounts`:`REVISIÓN OBLIGATORIA · ${auditTotal} facturas sin importe`);
+    paragraph(l('Los importes mostrados anteriormente son PARCIALES: se han sumado las facturas con importe válido y se han dejado pendientes de revisión los documentos siguientes. No se ha convertido un importe nulo en cero.'));
     if(auditRows.length) {
       const visible = auditRows.slice(0,40);
       for (const row of visible) {
         ensure(17);
         doc.setFont('helvetica','bold');doc.setFontSize(8.5);rgb(colors.navy);
-        const line=`Factura ${row.factura || 'sin numeración'} · ${row.detalle || ''} · ${row.territorio || ''}`;
+        const line=`${l('Factura')} ${row.factura || l('sin numeración')} · ${row.detalle || ''} · ${row.territorio || ''}`;
         const lines=doc.splitTextToSize(text(line),W-L-R);
         for (const part of lines) {ensure(5);doc.text(part,L,y);y+=4.5;}
         doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.muted);
-        const clientLine=`Cliente: ${row.cliente || 'Sin nombre'}${row.clienteCodigo ? ` [${row.clienteCodigo}]` : ''}`;
-        const repLine=`Representante responsable: ${row.representante || 'Sin asignar'}${row.origen ? ` (${row.origen})` : ''}`;
+        const clientLine=`${l('Cliente')}: ${row.cliente || l('Sin nombre')}${row.clienteCodigo ? ` [${row.clienteCodigo}]` : ''}`;
+        const repLine=`${l('Representante responsable')}: ${row.representante || l('Sin asignar')}${row.origen ? ` (${row.origen})` : ''}`;
         for (const lineText of [clientLine,repLine]) {
           for (const part of doc.splitTextToSize(text(lineText),W-L-R)) {ensure(4.6);doc.text(part,L,y);y+=4.4;}
         }
         y+=3;
       }
-      if(auditRows.length>visible.length)paragraph(`El PDF presenta ${visible.length} de ${auditRows.length} facturas recuperadas; el Excel conserva todas las del diagnóstico.`);
-    } else paragraph('No se pudo recuperar el detalle de las facturas afectadas. El número de incidencias procede del resumen agregado de CDI.');
-    if(auditIncomplete)paragraph('ADVERTENCIA: el listado de facturas recuperadas es incompleto; revisar también en CDI.');
+      if(auditRows.length>visible.length)paragraph(en?`The PDF shows ${visible.length} of ${auditRows.length} retrieved invoices; Excel retains all diagnosed invoices.`:`El PDF presenta ${visible.length} de ${auditRows.length} facturas recuperadas; el Excel conserva todas las del diagnóstico.`);
+    } else paragraph(l('No se pudo recuperar el detalle de las facturas afectadas. El número de incidencias procede del resumen agregado de CDI.'));
+    if(auditIncomplete)paragraph(l('ADVERTENCIA: el listado de facturas recuperadas es incompleto; revisar también en CDI.'));
   }
   if (readingTips.length > 2) {
-    heading('Para interpretar el informe');
+    heading(l('Para interpretar el informe'));
     for (const [question, answer] of readingTips.slice(-2)) {
       ensure(14);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); rgb(colors.navy);
@@ -338,8 +341,8 @@ export async function buildReportPdf({
       paragraph(answer);
     }
   }
-  if(interpretation){heading('Qué conviene mirar primero');paragraph(interpretation);}
-  if(limitations){heading('Criterios y limitaciones');paragraph(limitations);}
-  const total=doc.getNumberOfPages();for(let p=1;p<=total;p++){doc.setPage(p);doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.muted);doc.text(`Página ${p} de ${total}`,W-R,H-12,{align:'right'});}
+  if(interpretation){heading(l('Qué conviene mirar primero'));paragraph(interpretation);}
+  if(limitations){heading(l('Criterios y limitaciones'));paragraph(limitations);}
+  const total=doc.getNumberOfPages();for(let p=1;p<=total;p++){doc.setPage(p);doc.setFont('helvetica','normal');doc.setFontSize(8);rgb(colors.muted);doc.text(en?`Page ${p} of ${total}`:`Página ${p} de ${total}`,W-R,H-12,{align:'right'});}
   return Buffer.from(doc.output('arraybuffer'));
 }

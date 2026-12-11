@@ -1,7 +1,8 @@
 import pool from '../db/pool.js';
 import { excelReportNumberFormat } from '../../shared/reportNumberFormat.js';
 import { reportYearVariance, varianceReadingNote } from '../../shared/reportYearVariance.js';
-import { clientReportLabel, clientReportRepresentative, clientReportChartEnglish, clientReportSheetDescription } from './clientReportLanguage.js';
+import { clientReportRepresentative, clientReportChartEnglish, clientReportSheetDescription } from './clientReportLanguage.js';
+import { documentLabel, commercialDocumentChart } from './reportDocumentLanguage.js';
 import { addVisualChartSheet } from './reportVisuals.js';
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
 import { commercialReportChartItems, commercialChartTitle } from './commercialReportPdf.js';
@@ -590,10 +591,9 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
   const XLSX = xlsx || (await import('xlsx-js-style')).default;
   const { filters, summary } = report;
   const definition = CATALOG[filters.type];
-  // English is enabled only for the customer-analysis workbook until other generators are localized.
-  const english = filters.type === 'analisis_clientes' && report.documentLanguage === 'en';
+  const english = report.documentLanguage === 'en';
   const language = english ? 'en' : 'es';
-  const label = value => clientReportLabel(value, language);
+  const label = value => documentLabel(value, language);
   const countrySuffix = filters.type === 'analisis_clientes' ? `${filters.pais ? ` · País: ${filters.pais}` : ''} · Actividad: ${activityName(filters.actividad)}` : ''; 
   const chartHelp = commercialChartDescriptions(report);
   const workbook = XLSX.utils.book_new();
@@ -625,7 +625,7 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
   function addSheet(name, headers, rows, numeric = []) {
     // Se conserva la estructura de celdas del generador original: fila 3 encabezados, fila 4 datos.
     const localizedDescription = english ? (clientReportSheetDescription(name, filters, language) || label(descriptions[name] || definition.analyzes)) : (descriptions[name] || definition.analyzes);
-    const suffix = english ? `${filters.pais ? ` · Country: ${filters.pais}` : ''} · Activity: ${label(activityName(filters.actividad))}` : countrySuffix;
+    const suffix = english ? (filters.type === 'analisis_clientes' ? `${filters.pais ? ` · Country: ${filters.pais}` : ''} · Activity: ${label(activityName(filters.actividad))}` : '') : countrySuffix;
     const localizedRows = rows.map(row => {
       if (!english) return row;
       if (name === 'Resumen') return [label(row[0]), row[0] === 'AVISO: cifras parciales' ? `${summary.facturasSinImporte} invoices without gross amounts. Check the “Invoices without amounts” sheet.` : row[1]];
@@ -640,7 +640,7 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
         }
         return [label(question), text];
       }
-      if (name === 'Clientes') return row.map((value, i) => i === 6 || i === 7 ? label(value) : value);
+      if (name === 'Clientes') return row.map((value, i) => ((filters.type === 'analisis_clientes' && [6,7].includes(i)) || (filters.type === 'cartera' && i === 6)) ? label(value) : value);
       if (name === 'Facturas sin importe') return row.map((value, i) => [3, 7, 8].includes(i) ? label(value) : value);
       return row;
     });
@@ -824,7 +824,7 @@ export async function createCommercialExcel(report, { xlsx } = {}) {
     ['Importante', 'Facturación no significa dinero cobrado ni beneficio. La cartera refleja su asignación actual; las ventas se atribuyen al representante de la factura. No se convierten monedas; los datos no deben sumarse entre divisas distintas.'],
     ['¿Cómo se aplican los permisos?', 'Se respetan la cartera, los subrepresentantes y las restricciones de las series H/HH del usuario.'],
   ]);
-  const englishChart = english ? clientReportChartEnglish(report, chartHelp) : null;
+  const englishChart = english ? (filters.type === 'analisis_clientes' ? clientReportChartEnglish(report, chartHelp) : {...commercialDocumentChart(report,chartHelp), title:commercialDocumentChart(report,chartHelp).mainTitle}) : null;
   addVisualChartSheet(XLSX, workbook, { title: englishChart?.title || commercialChartTitle(report),
     subtitle: summary.totalesParciales
       ? (english ? `PARTIAL FIGURES: ${summary.facturasSinImporte} invoices without gross amounts. Check the “Invoices without amounts” sheet.` : `CIFRAS PARCIALES: ${summary.facturasSinImporte} facturas sin importe bruto. Consulta la hoja «Facturas sin importe».`)

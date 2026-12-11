@@ -85,6 +85,6 @@ export function clientReportChartEnglish(report, chartHelp) {
 export function clientReportSheetDescription(name, filters, language) {
   if (language !== 'en') return null;
   if (name === 'Resumen') return `Key figures for your portfolio from ${filters.from} to ${filters.to}. Open “Guide” to understand them.`;
-  if (name === 'Clientes') return 'Each row represents a customer. Only information relevant to customer analysis is shown.';
+  if (name === 'Clientes') return ({cartera:'Each row represents a customer in the authorized portfolio.',evolucion:'Each row compares a customer’s current and previous sales.',sin_facturacion:'Each row identifies a customer without invoices in the selected period.',principales:'Each row identifies a leading customer by authorized sales.'})[filters.type] || 'Each row represents a customer. Only information relevant to customer analysis is shown.';
   return null;
 }

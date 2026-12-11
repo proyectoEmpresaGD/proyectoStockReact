@@ -94,24 +94,24 @@ export function createCommercialReportsRouter({ db = pool } = {}) {
       missingDetailsIncomplete: !!report.missingDetailsIncomplete });
   }));
   // Language is presentation-only; never use it to resolve data scope.
-  const documentLanguage = (req, format) => {
+  const documentLanguage = (req) => {
     const requested = req.query.language ?? 'es';
-    if (!['es', 'en'].includes(requested) || (requested === 'en' && (format !== 'excel' || req.query.type !== 'analisis_clientes'))) {
+    if (!['es', 'en'].includes(requested)) {
       throw new CommercialReportError('Idioma no disponible para este formato de informe.', 400, 'REPORT_LANGUAGE_UNAVAILABLE');
     }
     return requested;
   };
   // Mismos datos y middleware de cartera para PDF y Excel.
   router.get('/pdf', run(async (req, res) => {
-    documentLanguage(req, 'pdf');
-    const report = await loadReport(req, db);
+    const language = documentLanguage(req);
+    const report = { ...(await loadReport(req, db)), documentLanguage: language };
     const result = await createCommercialPdf(report);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
     return res.status(200).send(result.buffer);
   }));
   router.get('/excel', run(async (req, res) => {
-    const language = documentLanguage(req, 'excel');
+    const language = documentLanguage(req);
     const report = { ...(await loadReport(req, db)), documentLanguage: language };
     const result = GEO_TYPES.has(report.filters.type) ? await createCommercialGeoExcel(report) : await createCommercialExcel(report);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

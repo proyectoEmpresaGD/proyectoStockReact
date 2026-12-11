@@ -1,3 +1,4 @@
+import * as reportDocumentLanguage from '../services/reportDocumentLanguage.js';
 import * as clientReportLanguage from '../services/clientReportLanguage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,6 +33,7 @@ async function load(relative, imports) {
 }
 const common = {
   './clientReportLanguage.js': clientReportLanguage,
+  './reportDocumentLanguage.js': reportDocumentLanguage,
   '../db/pool.js': { default: { query() { assert.fail('Default DB must not be used'); } } },
   '../../shared/reportNumberFormat.js': numbers,
   '../../shared/reportYearVariance.js': variance,
@@ -214,7 +216,7 @@ test('directly supplied client code intersects invoice scope, never replaces it'
   }
 });
 
-test('English customer Excel preserves SQL and authorization; unsupported format or language rejects explicitly', async () => {
+test('English exports preserve SQL and authorization; unsupported language rejects explicitly', async () => {
   const query={...queryFor('analisis_clientes'),representante:'09'};
   const es=await request('/excel',commercial,query);
   const en=await request('/excel',commercial,{...query,language:'en'});
@@ -224,8 +226,18 @@ test('English customer Excel preserves SQL and authorization; unsupported format
   assertSalesRestricted(en.calls,['09']);
   const forbidden=await request('/excel',commercial,{...query,language:'en',representante:'99'});
   assert.equal(forbidden.response.statusCode,403);
-  for(const [path,q] of [['/pdf',{...query,language:'en'}],['/excel',{...query,language:'fr'}],['/excel',{...query,language:['es','en']}],['/excel',{...queryFor('paises'),language:'en'}]]) {
+  for(const [path,q] of [['/pdf',{...query,language:'fr'}],['/excel',{...query,language:'fr'}],['/excel',{...query,language:['es','en']}]]) {
     const result=await request(path,commercial,q);
     assert.equal(result.response.statusCode,400);assert.equal(result.response.body.code,'REPORT_LANGUAGE_UNAVAILABLE');assert.equal(result.calls.length,0);
   }
+});
+
+for (const type of types) for (const path of ['/excel','/pdf']) test(`${type} ${path}: language cannot change portfolio queries`, async()=>{
+  const query = {...queryFor(type), representante:'09'};
+  const es = await request(path,commercial,query);
+  const en = await request(path,commercial,{...query,language:'en'});
+  assert.equal(es.response.statusCode,200);assert.equal(en.response.statusCode,200);
+  assert.deepEqual(en.calls,es.calls);
+  assert.equal(deliveries.at(-1).report.documentLanguage,'en');
+  assert.equal((await request(path,commercial,{...query,language:'en',representante:'99'})).response.statusCode,403);
 });

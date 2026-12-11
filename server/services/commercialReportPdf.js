@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { buildReportPdf } from './reportVisuals.js';
+import { documentLabel, documentTerritory, commercialDocumentChart } from './reportDocumentLanguage.js';
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
 import { reportYearVariance, varianceReadingNote } from '../../shared/reportYearVariance.js';
 
@@ -17,6 +18,8 @@ async function productLogos(rows) {
  * La instancia report proviene del mismo loader autorizado que el Excel. */
 export async function createCommercialPdf(report, options = {}) {
   const { filters, rows = [], summary = {} } = report;
+  const english = report.documentLanguage === 'en';
+  const label = v => documentLabel(v, report.documentLanguage);
   const geo = filters.type === 'paises' || filters.type === 'provincias';
   const products = filters.type === 'articulos_pais' || filters.type === 'articulos_cliente';
   const titles = {
@@ -28,10 +31,10 @@ export async function createCommercialPdf(report, options = {}) {
   const countryClients = report.mode === 'clientes_pais';
   const provinceClients = report.mode === 'clientes_provincia';
   const detailedTerritory = countryClients || provinceClients;
-  const selectedProvinceLabel = report.representativeRows?.[0]?.etiqueta || `provincia ${filters.provincia}`;
+  const selectedProvinceLabel = report.representativeRows?.[0]?.etiqueta || `${english?'province':'provincia'} ${filters.provincia}`;
   const chartMetric = products ? 'cantidad' : 'importe';
   const graph = commercialReportChartItems(report);
-  const chartHelp = commercialChartDescriptions(report);
+  const chartHelp = commercialDocumentChart(report, commercialChartDescriptions(report));
   const monthly = geo ? (report.monthly || []).map(m => ({label:m.mes,actual:Number(m.actual),anterior:Number(m.anterior)})) : [];
   // PDF ejecutivo: solo los 4-5 datos necesarios para interpretar el gráfico.
   const preferred = products ? ['marcas','articulos','referenciasNuevas','referenciasSinActividadActual']
@@ -51,7 +54,7 @@ export async function createCommercialPdf(report, options = {}) {
   // Evitar porcentajes finales si faltan importes en CDI.
   if (summary.totalesParciales) for (let i = entries.length-1; i>=0; i--)
     if (['variacionFacturacion','variacionImporteLineas'].includes(entries[i][0])) entries.splice(i,1);
-  if (summary.totalesParciales) entries.unshift(['Estado del informe: cifras parciales', `Revisar ${summary.facturasSinImporte} facturas sin importe`]);
+  if (summary.totalesParciales) entries.unshift(['Estado del informe: cifras parciales', english?`Check ${summary.facturasSinImporte} invoices without amounts`:`Revisar ${summary.facturasSinImporte} facturas sin importe`]);
   const readableSummaryNames = {
     clientes: 'Clientes de tu cartera', clientesCartera: 'Clientes de la cartera',
     clientesConFacturasActual: 'Cartera con facturas en período actual',
@@ -101,15 +104,15 @@ export async function createCommercialPdf(report, options = {}) {
     : filters.type === 'sin_facturacion' ? Number(b.anterior || 0)-Number(a.anterior || 0)
     : Number(b.actual || 0)-Number(a.actual || 0));
   const mainRows = products ? productRows.map(r => ({
-    articulo: `${r.articulo} · ${r.descripcion || r.articulo}`, marca: r.marcaNombre || 'Sin marca registrada',
-    territorio: filters.type === 'articulos_pais' ? (r.etiqueta || r.pais) : undefined,
+    articulo: `${r.articulo} · ${r.descripcion || r.articulo}`, marca: r.marcaNombre || label('Sin marca registrada'),
+    territorio: filters.type === 'articulos_pais' ? documentTerritory(r,filters.type,report.documentLanguage,r.etiqueta || r.pais) : undefined,
     valor: Number(filters.orden === 'cantidad' ? r.unidades : r.importe),
     actual: Number(r.importe || 0), anterior: Number(r.importeAnterior || 0), variacion: r.importeVariacion ?? null,
     cantidadActual: Number(r.unidades || 0), cantidadAnterior: Number(r.unidadesAnterior || 0),
     variacionCantidad: r.unidadesVariacion ?? null,
   })) : meetingRows.map(r => ({
-    nombre: geo ? (detailedTerritory ? r.cliente : r.etiqueta) : r.cliente,
-    representante: r.representanteNombre || '', estado: r.estado || '', actual: Number(r.actual || 0),
+    nombre: geo ? (detailedTerritory ? r.cliente : documentTerritory(r,filters.type,report.documentLanguage,r.etiqueta)) : r.cliente,
+    representante: r.representanteNombre || '', estado: label(r.estado || ''), actual: Number(r.actual || 0),
     anterior: Number(r.anterior || 0), diferencia: Number(r.diferencia || 0),
     peso: r.pesoPositivo, variacion: (summary.totalesParciales || r.importeParcial || r.facturasSinImporte) ? null : r.variacion ?? null, 
   }));
@@ -128,37 +131,38 @@ export async function createCommercialPdf(report, options = {}) {
           ? [{key:'nombre',label:'Cliente'},{key:'actual',label:'Facturación'},{key:'anterior',label:'Año anterior'},{key:'variacion',label:'Variación (%)'}]
           : [{key:'nombre',label:'Cliente'},{key:'actual',label:'Actual'},{key:'anterior',label:'Año anterior'},{key:'diferencia',label:'Cambio'},{key:'variacion',label:'Variación (%)'}];
   const buffer = await buildReportPdf({
-    title: detailedTerritory ? `Clientes de ${provinceClients ? selectedProvinceLabel : `país ${filters.pais}`}` : titles[filters.type] || 'Informe comercial',
-    period:`${filters.from} a ${filters.to}`,
-    scope:'Cartera actual y facturas de vendedores autorizados, incluidos los subrepresentantes permitidos. Se respetan las series H/HH.' + (filters.type === 'analisis_clientes' ? ` País: ${filters.pais || 'Todos'}. Actividad: ${({todos:'Todos',cartera:'Cartera actual',activos:'Con facturas',inactivos:'Sin facturas',perdidos:'Sin facturas actuales, con anteriores',nuevos:'Solo facturas actuales',crecen:'En crecimiento',descienden:'En descenso'})[filters.actividad] || 'Todos'}.` : ''),
-    summary:entries.map(([key,value])=>[readableSummaryNames[key] || key.replace(/([A-Z])/g,' $1'),value]),
+    title: detailedTerritory ? `${english?'Customers in':'Clientes de'} ${provinceClients ? selectedProvinceLabel : `${english?'country':'país'} ${filters.pais}`}` : label(titles[filters.type] || 'Informe comercial'),
+    documentLanguage:report.documentLanguage, translateLabel:label,
+    period:`${filters.from} ${english?'to':'a'} ${filters.to}`,
+    scope:label('Cartera actual y facturas de vendedores autorizados, incluidos los subrepresentantes permitidos. Se respetan las series H/HH.') + (filters.type === 'analisis_clientes' ? ` ${english?'Country':'País'}: ${filters.pais || (english?'All':'Todos')}. ${english?'Activity':'Actividad'}: ${label(({todos:'Todos',cartera:'Cartera actual',activos:'Con facturas',inactivos:'Sin facturas',perdidos:'Sin facturas actuales, con anteriores',nuevos:'Solo facturas actuales',crecen:'En crecimiento',descienden:'En descenso'})[filters.actividad] || 'Todos')}.` : ''),
+    summary:entries.map(([key,value])=>[label(readableSummaryNames[key] || key.replace(/([A-Z])/g,' $1')),value]),
     summaryLimit: geo ? entries.length : undefined, // Todos los indicadores de actividad, también con totales parciales.
     chart: products && chartMetric === 'importe' && report.brandCharts?.length ? report.brandCharts : graph,
-    chartTitle:products && chartMetric === 'importe' ? (filters.type==='articulos_cliente'?'Facturación por marca del cliente':'Facturación por marca y país') : commercialChartTitle(report), monthly,
-    chartDescription:products ? 'Cantidad neta del período actual. Compara únicamente referencias con la misma unidad de medida.' : chartHelp.easy,
+    chartTitle:products && chartMetric === 'importe' ? label(filters.type==='articulos_cliente'?'Facturación por marca del cliente':'Facturación por marca y país') : english?chartHelp.mainTitle:commercialChartTitle(report), monthly,
+    chartDescription:products ? label('Cantidad neta del período actual. Compara únicamente referencias con la misma unidad de medida.') : chartHelp.easy,
     monthlyDescription:chartHelp.monthly ? `${chartHelp.monthlyEasy} ${chartHelp.comparison}` : '',
-    rows:mainRows, columns:cols, metric:chartMetric, detailLimit:10, brandLogos:products ? await productLogos(rows) : [],
+    rows:mainRows, columns:cols.map(c=>({...c,label:label(c.label)})), metric:chartMetric, detailLimit:10, brandLogos:products ? await productLogos(rows) : [],
     auditRows: (report.missingInvoices || []).map(r => ({
-      territorio:r.territorio, cliente:r.cliente || r.clienteCodigo, clienteCodigo:r.clienteCodigo,
-      representante:r.representanteNombre || r.representante, origen:r.origenCartera,
-      factura:[r.serie,r.numero].filter(Boolean).join('-') || 'Sin numeración',
-      detalle:`${r.fecha} · ${r.periodo}`,
+      territorio:geo?documentTerritory(r,filters.type,report.documentLanguage,r.territorio):r.territorio, cliente:r.cliente || r.clienteCodigo, clienteCodigo:r.clienteCodigo,
+      representante:r.representanteNombre || r.representante, origen:label(r.origenCartera),
+      factura:[r.serie,r.numero].filter(Boolean).join('-') || label('Sin numeración'),
+      detalle:`${r.fecha} · ${label(r.periodo)}`,
     })),
     auditColumns: [{key:'territorio',label:'Territorio'},{key:'cliente',label:'Cliente'},
       {key:'representante',label:'Representante'}, {key:'factura',label:'Factura'},
-      {key:'detalle',label:'Fecha / período'}],
+      {key:'detalle',label:'Fecha / período'}].map(c=>({...c,label:label(c.label)})),
     auditTotal: Number(summary.facturasSinImporte || 0),
     auditIncomplete: !!report.missingDetailsIncomplete,
-    interpretation: products ? 'Revisa qué marcas y artículos destacan. Usa el Excel para consultar el resto de referencias.'
+    interpretation: label(products ? 'Revisa qué marcas y artículos destacan. Usa el Excel para consultar el resto de referencias.'
       : geo ? 'Compara los territorios o clientes con más facturación y observa la evolución mensual.'
       : filters.type === 'sin_facturacion' ? 'Contacta primero con los clientes que compraron el año pasado y todavía no han facturado.'
       : filters.type === 'analisis_clientes' ? 'Revisa los clientes que más aportan a la cartera y los que han reducido sus ventas frente al año anterior.'
       : filters.type === 'evolucion' ? 'Revisa los clientes con mayor bajada antes de la próxima reunión comercial.'
-      : 'Revisa los clientes que más aportan a tu cartera y su evolución.',
-    readingTips:[...(products ? [['Cómo leer el informe','Referencias por marca, cantidades actuales y comparativa anual.']] : commercialReadingGuide(report).slice(0,1)), ['Variación frente al año anterior',varianceReadingNote]],
-    limitations:products ? 'Las cantidades corresponden a ventas facturadas autorizadas. Los portes se excluyen. No se suman cantidades de referencias con unidades distintas. El Excel contiene todo el detalle.' : `Las cifras proceden de facturas emitidas o de sus artículos. No significan dinero cobrado ni beneficio. Las ventas en distintas monedas no se convierten automáticamente. El país procede de la ficha actual del cliente; las ventas se atribuyen al representante de la factura. Este PDF muestra los resultados principales; el Excel contiene todos los registros permitidos.${summary.totalesParciales ? ' IMPORTANTE: algunas facturas no tienen importe informado. No se ha sumado ningún importe desconocido: los totales son PARCIALES. Consulta las facturas señaladas y revísalas en CDI.' : ''}`,
+      : 'Revisa los clientes que más aportan a tu cartera y su evolución.'),
+    readingTips:[...(products ? [['Cómo leer el informe','Referencias por marca, cantidades actuales y comparativa anual.']] : commercialReadingGuide(report).slice(0,1)), ['Variación frente al año anterior',varianceReadingNote]].map(pair=>pair.map(label)),
+    limitations:products ? label('Las cantidades corresponden a ventas facturadas autorizadas. Los portes se excluyen. No se suman cantidades de referencias con unidades distintas. El Excel contiene todo el detalle.') : english ? `Figures come from issued invoices or their product lines. They do not represent cash collected or profit. Sales in different currencies are not automatically converted. Country is taken from the current customer record; sales are attributed to the representative on the invoice. This PDF shows the main results; Excel contains every authorized record.${summary.totalesParciales ? ' IMPORTANT: some invoices have no amount. No unknown amounts have been added: totals are PARTIAL. Check the indicated invoices in CDI.' : ''}` : `Las cifras proceden de facturas emitidas o de sus artículos. No significan dinero cobrado ni beneficio. Las ventas en distintas monedas no se convierten automáticamente. El país procede de la ficha actual del cliente; las ventas se atribuyen al representante de la factura. Este PDF muestra los resultados principales; el Excel contiene todos los registros permitidos.${summary.totalesParciales ? ' IMPORTANTE: algunas facturas no tienen importe informado. No se ha sumado ningún importe desconocido: los totales son PARCIALES. Consulta las facturas señaladas y revísalas en CDI.' : ''}`,
   },options);
-  return {buffer,filename:`CJM_Comercial_${filters.type}_${filters.from}_${filters.to}${filters.type === 'analisis_clientes' && filters.pais ? `_${filters.pais}` : ''}.pdf`};
+  return {buffer,filename:`CJM_Comercial_${filters.type}_${filters.from}_${filters.to}${filters.type === 'analisis_clientes' && filters.pais ? `_${filters.pais}` : ''}${english?'_en':''}.pdf`};
 }
 
 export function commercialChartTitle(report){
@@ -188,10 +192,10 @@ export function commercialReportChartItems(report){
   else if(filters.type==='sin_facturacion') items=rows.map(r=>({label:r.cliente,value:Number(r.anterior||0)})).sort((a,b)=>Math.abs(b.value)-Math.abs(a.value));
   else if(filters.type==='articulos_cliente'||filters.type==='articulos_pais') {
     // No excluir abonos: los gráficos de pantalla, Excel y PDF deben reflejar su signo.
-    items=rows.filter(r=>Number(r.unidades)!==0).map(r=>({label:`${r.articulo} · ${filters.type==='articulos_cliente' ? (r.cliente_codigo || r.cliente || '') : (r.pais || '')} · ${r.marcaNombre || 'Sin marca'}${r.descripcion && r.descripcion!==r.articulo ? ` · ${r.descripcion}` : ''}`,value:Number(r.unidades)}));
+    items=rows.filter(r=>Number(r.unidades)!==0).map(r=>({label:`${r.articulo} · ${filters.type==='articulos_cliente' ? (r.cliente_codigo || r.cliente || '') : (r.pais || '')} · ${r.marcaNombre || documentLabel('Sin marca',report.documentLanguage)}${r.descripcion && r.descripcion!==r.articulo ? ` · ${r.descripcion}` : ''}`,value:Number(r.unidades)}));
     items.sort((a,b)=>Math.abs(b.value)-Math.abs(a.value) || b.value-a.value || a.label.localeCompare(b.label,'es'));
   } else {
-    items=rows.map(r=>({label: ['paises','provincias'].includes(filters.type)?(r.cliente||r.etiqueta):r.cliente,value:Number(r.actual||0)}));
+    items=rows.map(r=>({label: ['paises','provincias'].includes(filters.type)?(r.cliente||documentTerritory(r,filters.type,report.documentLanguage,r.etiqueta)):r.cliente,value:Number(r.actual||0)}));
     items.sort((a,b)=>['principales','cartera'].includes(filters.type)?b.value-a.value:Math.abs(b.value)-Math.abs(a.value));
   }
   return items.slice(0,filters.type.startsWith('articulos_') ? 10 : 12);

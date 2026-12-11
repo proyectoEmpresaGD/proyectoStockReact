@@ -783,6 +783,7 @@ export async function listPortfolioProvinces(user, raw={}, options={}) {
   return rows.sort((a,b) => a.nombre.localeCompare(b.nombre, 'es'));
 }
 
+import { documentLabel, documentMonth, documentTerritory, renameDocumentSheets, commercialDocumentChart } from './reportDocumentLanguage.js';
 import { addVisualChartSheet, addMonthlyComparisonChartSheet } from './reportVisuals.js';
 import { commercialChartDescriptions, commercialReadingGuide } from '../../shared/reportChartDescriptions.js';
 import { commercialReportChartItems, commercialChartTitle } from './commercialReportPdf.js';
@@ -795,13 +796,17 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
   const XLSX=xlsx || (await import('xlsx-js-style')).default;
   const wb=XLSX.utils.book_new();
   const {filters,rows,summary,charts}=report;
+  const english = report.documentLanguage === 'en';
+  const label = v => documentLabel(v, report.documentLanguage);
+  const month = v => documentMonth(v, report.documentLanguage);
+  const territory = (row, fallback) => documentTerritory(row, filters.type, report.documentLanguage, fallback);
   const countryClients = report.mode === 'clientes_pais';
   const provinceClients = report.mode === 'clientes_provincia';
   const selectedTerritoryClients = countryClients || provinceClients;
   const geographic=['paises','provincias'].includes(filters.type);
   const products=['articulos_pais','articulos_cliente'].includes(filters.type);
   const titles={paises:'Facturación por país',provincias:'Facturación por provincia',articulos_pais:'Artículos facturados por país',articulos_cliente:'Artículos facturados por cliente'};
-  const title=selectedTerritoryClients ? `Clientes de ${provinceClients ? spanishProvinceName(filters.provincia) : geoLabel(filters.pais)}` : titles[filters.type];
+  const title=selectedTerritoryClients ? `${english?'Customers in':'Clientes de'} ${territory(filters, provinceClients ? spanishProvinceName(filters.provincia) : geoLabel(filters.pais))}` : label(titles[filters.type]);
   const colors={navy:'17384D',teal:'147D82',stripe:'F3F8FA',warn:'9C2F36',white:'FFFFFF'};
   function sheet(name,headers,data,numberCols=[],percentCols=[]) {
     const descriptions = {
@@ -816,7 +821,22 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
       'Criterios': 'Empieza aquí si tienes dudas: encontrarás qué significa cada cifra, cómo comparar y qué revisar.',
     };
     const subtitle = descriptions[name] || `Datos del ${filters.from} al ${filters.to}. Consulta la hoja «Criterios» para entender las cifras.`;
-    const values=[[`CJM GROUP / ${title}`],[`${subtitle} · ${filters.from} a ${filters.to}`],headers,...data.map(r=>r.map(safeCell))];
+    const localizedData = !english ? data : data.map(row => {
+      if (name === 'Resumen') return [label(row[0]), ...row.slice(1)];
+      if (name === 'Criterios') {
+        const [question, answer] = row;
+        return [label(question), question === '¿Qué fechas se comparan?'
+          ? `${filters.from} to ${filters.to} vs ${filters.prevFrom} to ${filters.prevTo}.`
+          : question === 'Diagnóstico incompleto'
+            ? `${summary.facturasSinImporte} invoices with missing amounts were found, but only ${(report.missingInvoices||[]).length} were retrieved. This list is incomplete. Check CDI.` : label(answer)];
+      }
+      if (name === 'Evolución representantes') return row.map((v,i)=>i===1?month(v):v);
+      if (name === 'Facturas sin importe') return row.map((v,i)=>[6,10,11].includes(i)?label(v):v);
+      return row;
+    });
+    const translatedHeaders = headers.map(h => english && /^Con facturas \d{4}$/.test(h) ? h.replace('Con facturas','With invoices') : english && /^Sin facturas \d{4}$/.test(h) ? h.replace('Sin facturas','Without invoices') : label(h));
+    const localizedSubtitle = english && !descriptions[name] ? `Data from ${filters.from} to ${filters.to}. See the “Criteria” sheet to understand the figures.` : label(subtitle);
+    const values=[[`CJM GROUP / ${title}`],[`${localizedSubtitle} · ${filters.from} ${english?'to':'a'} ${filters.to}`],translatedHeaders,...localizedData.map(r=>r.map(safeCell))];
     const sh=XLSX.utils.aoa_to_sheet(values);
     sh['!cols']=headers.map((h,i)=>({wch:name==='Criterios' && i===1?95:/(Descripción|cliente|ubicación|territorio|criterio|explicación|^Artículo$)/i.test(h)?43:/gráfico|visual/i.test(h)?39:Math.max(18,Math.min(h.length+5,28))}));
     sh['!rows']=[{hpt:36},{hpt:31},{hpt:33},...data.map(row=>({hpt:name==='Criterios'?Math.max(38,Math.min(140,Math.ceil(String(row[1] ?? '').length/85)*17+18)):23}))];
@@ -840,7 +860,7 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
     sh['!tabColor']={rgb:name==='Gráfico'?colors.teal:colors.navy};
     XLSX.utils.book_append_sheet(wb,sh,name);
   }
-  const chartHelp = commercialChartDescriptions(report);
+  const chartHelp = commercialDocumentChart(report, commercialChartDescriptions(report));
   const guide = [
     ['¿Qué veo?', selectedTerritoryClients ? 'Los clientes del territorio elegido y cuánto factura cada uno.'
       : geographic ? 'La facturación por país o provincia según el representante de cada factura.'
@@ -873,8 +893,8 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
     sheet('Resumen', ['Dato para la reunión', 'Resultado'], mainKpis, [1]);
     const months = report.monthly || [];
     addMonthlyComparisonChartSheet(XLSX, wb, { name:'Evolución mensual',
-      title:'Facturación mes a mes · comparación anual',
-      subtitle:`${chartHelp.monthlyEasy} Períodos: ${filters.from} a ${filters.to} frente a ${filters.prevFrom} a ${filters.prevTo}.`,
+      title:label('Facturación mes a mes · comparación anual'), translateLabel:label,
+      subtitle:english ? `${chartHelp.monthlyEasy} ${chartHelp.comparison}` : `${chartHelp.monthlyEasy} Períodos: ${filters.from} a ${filters.to} frente a ${filters.prevFrom} a ${filters.prevTo}.`,
       currentLabel:filters.from.slice(0,4), previousLabel:filters.prevFrom.slice(0,4),
       notes:chartHelp.monthlyNotes.slice(0,2), includeVariation:true,
       months:months.map(m=>({...m,variacion:summary.totalesParciales ? '' : m.variacion ?? ''})) });
@@ -884,7 +904,7 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
           r.actual, r.anterior, r.diferencia, r.facturasSinImporte ? '' : r.variacion ?? '']), [2, 3, 4], [5]);
     } else {
       sheet('Detalle', ['País / Provincia', 'Clientes de la cartera', 'Facturación actual', 'Año anterior', 'Cambio', 'Variación (%)'],
-        rows.map(r => [r.etiqueta, r.clientesCartera, r.actual, r.anterior, r.diferencia,
+        rows.map(r => [territory(r,r.etiqueta), r.clientesCartera, r.actual, r.anterior, r.diferencia,
           summary.totalesParciales ? '' : r.variacion ?? '']), [2, 3, 4], [5]);
     }
   } else {
@@ -898,12 +918,12 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
       ? ['País', 'Marca', 'Referencia', 'Artículo', 'Cantidad actual', 'Cantidad anterior', 'Variación cantidad (%)']
       : ['Marca', 'Referencia', 'Artículo', 'Cantidad actual', 'Cantidad anterior', 'Variación cantidad (%)'],
       rows.map(r => byCountry
-        ? [geoLabel(r.pais), r.marcaNombre, r.articulo, r.descripcion, r.unidades, r.unidadesAnterior, r.unidadesVariacion ?? '']
+        ? [territory(r,geoLabel(r.pais)), r.marcaNombre, r.articulo, r.descripcion, r.unidades, r.unidadesAnterior, r.unidadesVariacion ?? '']
         : [r.marcaNombre, r.articulo, r.descripcion, r.unidades, r.unidadesAnterior, r.unidadesVariacion ?? '']),
       byCountry ? [4,5] : [3,4], byCountry ? [6] : [5]);
-    addVisualChartSheet(XLSX, wb, {name:'Gráfico artículos', title:'Top 10 · referencias por cantidad neta',
-      subtitle:'Cantidad del período actual por referencia y territorio. Comparar solo unidades de medida iguales.',
-      notes:[['Criterio','No se suman cantidades de referencias con distintas medidas.']],
+    addVisualChartSheet(XLSX, wb, {name:'Gráfico artículos', title:label('Top 10 · referencias por cantidad neta'), translateLabel:label,
+      subtitle:label('Cantidad del período actual por referencia y territorio. Comparar solo unidades de medida iguales.'),
+      notes:[[label('Criterio'),label('No se suman cantidades de referencias con distintas medidas.')]],
       metric:'cantidad', mergeInto:'Resumen', items:commercialReportChartItems(report) });
   }
   // Segunda vista del MISMO conjunto de facturas: trazabilidad por responsable,
@@ -917,10 +937,10 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
         `Con facturas ${filters.from.slice(0,4)}`, `Con facturas ${filters.prevFrom.slice(0,4)}`,
         'Sin facturas ambos períodos', 'Facturación actual', 'Año anterior', 'Variación (%)'],
       report.representativeRows.map(r => [r.representanteNombre || representativeDisplayName(r.representante),
-        r.etiqueta, r.clientesCartera, r.clientesConActual, r.clientesConAnterior, r.clientesSinAmbos,
+        territory(r,r.etiqueta), r.clientesCartera, r.clientesConActual, r.clientesConAnterior, r.clientesSinAmbos,
         r.actual, r.anterior, summary.totalesParciales ? '' : r.variacion ?? '']), [6, 7], [8]);
     else sheet('Por representante', ['Representante responsable','País / Cliente','Marca','Referencia','Artículo','Cantidad actual','Cantidad anterior','Variación cantidad (%)'],
-      report.representativeRows.map(r=>[r.representanteNombre || representativeDisplayName(r.representante), r.etiqueta, r.marcaNombre,r.articulo,r.descripcion,r.unidades,r.unidadesAnterior,r.unidadesVariacion ?? '']),[5,6],[7]);
+      report.representativeRows.map(r=>[r.representanteNombre || representativeDisplayName(r.representante), filters.type==='articulos_pais'?territory(r,r.etiqueta):r.etiqueta, r.marcaNombre,r.articulo,r.descripcion,r.unidades,r.unidadesAnterior,r.unidadesVariacion ?? '']),[5,6],[7]);
   }
   if (geographic && (report.representativeMonthly || []).length) {
     sheet('Evolución representantes',
@@ -950,14 +970,14 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
   if (geographic && (summary.facturasSinImporte || 0) > 0) {
     sheet('Facturas sin importe',
       ['Territorio','País','Provincia','Cliente','Código cliente','Representante responsable','Vinculación','Serie','Número factura','Fecha','Período','Incidencia'],
-      (report.missingInvoices || []).map(r => [r.territorio,r.pais,
+      (report.missingInvoices || []).map(r => [territory(r,r.territorio),r.pais,
         filters.type==='provincias'?spanishProvinceName(r.provincia):r.provincia,
         r.cliente,r.clienteCodigo,r.representanteNombre || (r.representante ? `Sin nombre registrado (código ${r.representante})` : 'Sin representante asignado'),
         r.origenCartera,r.serie,r.numero,r.fecha,r.periodo,r.incidencia]));
     if (report.missingDetailsIncomplete) guide.push(['Diagnóstico incompleto',
       `Se detectaron ${summary.facturasSinImporte} facturas con importe ausente, pero solo se recuperaron ${(report.missingInvoices||[]).length} para el detalle. No considerar completo este listado. Revisa CDI.`]);
   }
-  if (!products) addVisualChartSheet(XLSX, wb, { title:commercialChartTitle(report),
+  if (!products) addVisualChartSheet(XLSX, wb, { title:english?chartHelp.mainTitle:commercialChartTitle(report), translateLabel:label,
     subtitle:chartHelp.easy, notes:chartHelp.notes.slice(0,2),
     items:commercialReportChartItems(report),metric:'importe' });
   sheet('Criterios',['Concepto','Explicación'],guide);
@@ -968,6 +988,7 @@ export async function createCommercialGeoExcel(report,{xlsx}={}) {
     'Por representante', 'Evolución representantes', 'Actividad clientes', 'Clientes sin facturas', 'Facturas sin importe', 'Criterios']
     .filter(name => wb.SheetNames.includes(name));
   wb.Workbook={Views:[{activeTab:0}]};
-  wb.Props={Title:title,Subject:'Cartera comercial autorizada',Author:'CJM Group · Stock React',CreatedDate:new Date()};
-  return {buffer:XLSX.write(wb,{bookType:'xlsx',type:'buffer',compression:true}),filename:`CJM_Comercial_${filters.type}_${filters.orden === 'cantidad' ? 'cantidad_' : ''}${filters.from}_${filters.to}.xlsx`};
+  if (english) renameDocumentSheets(wb,label);
+  wb.Props={Title:title,Subject:label('Cartera comercial autorizada'),Author:'CJM Group · Stock React',CreatedDate:new Date()};
+  return {buffer:XLSX.write(wb,{bookType:'xlsx',type:'buffer',compression:true}),filename:`CJM_Comercial_${filters.type}_${filters.orden === 'cantidad' ? 'cantidad_' : ''}${filters.from}_${filters.to}${english?'_en':''}.xlsx`};
 }

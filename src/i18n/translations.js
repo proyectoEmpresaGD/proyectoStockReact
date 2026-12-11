@@ -93,6 +93,8 @@ export const english = Object.freeze({
   'Seguridad': 'Security', 'Cuenta protegida': 'Protected account',
   'Los permisos dependen de tu rol. Para cambios de contraseña, imagen o nivel de acceso, contacta con un administrador.': 'Permissions depend on your role. Contact an administrator to change your password, profile photo or access level.',
   'Idioma del Excel': 'Excel language',
+  'Idioma del informe': 'Report language',
+  'Elige el idioma del documento Excel o PDF.': 'Choose the language for the Excel or PDF document.',
   'El PDF y los demás informes siguen disponibles en español.': 'PDF and other reports remain available in Spanish.',
   'Idioma de la aplicación': 'Application language',
   'Elige el idioma de Stock+. Tu preferencia se guardará en tu cuenta.': 'Choose the language for Stock+. Your preference is saved to your account.',

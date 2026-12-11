@@ -1,3 +1,5 @@
+import { analyticsLabel, analyticsIssues, analyticsDocumentChart, analyticsWorksheetRow } from '../services/analyticsDocumentLanguage.js';
+import { renameDocumentSheets } from '../services/reportDocumentLanguage.js';
 import test from 'node:test';
 import { getSerieConfig, SALES_SERIES_CONFIG } from '../constants/facturacionSeries.js';
 import { REPORT_REPRESENTATIVE_NAMES, accountingUnitLabel } from '../../shared/accountingReportLabels.js';
@@ -17,8 +19,8 @@ const standAlone = original
   .replace(/^import .*?;\r?\n/gm, '')
   .replace(/^export \{.*?;\r?\n/gm, '')
   .replace(/^export /gm, '');
-const { createAnalyticsReportWorkbook, previousYearDate, compareClientSales, issueText, validateReportIntegrity } = new Function('getSerieConfig','SALES_SERIES_CONFIG','REPORT_REPRESENTATIVE_NAMES','accountingUnitLabel','AnalyticsModel', 'validateAnalyticsReportRequest', 'ReportError','addVisualChartSheet','addMonthlyComparisonChartSheet','buildReportPdf','analyticsChartDescriptions','analyticsReadingGuide','excelReportNumberFormat','reportYearVariance','varianceReadingNote',
-  `${standAlone}\nreturn { createAnalyticsReportWorkbook, previousYearDate, compareClientSales, issueText, validateReportIntegrity };`)(getSerieConfig,SALES_SERIES_CONFIG,REPORT_REPRESENTATIVE_NAMES,accountingUnitLabel,null, validateAnalyticsReportRequest, ReportError, addVisualChartSheet, addMonthlyComparisonChartSheet, buildReportPdf, analyticsChartDescriptions, analyticsReadingGuide, excelReportNumberFormat,reportYearVariance,varianceReadingNote);
+const { createAnalyticsReportWorkbook, previousYearDate, compareClientSales, issueText, validateReportIntegrity } = new Function('getSerieConfig','SALES_SERIES_CONFIG','REPORT_REPRESENTATIVE_NAMES','accountingUnitLabel','AnalyticsModel', 'validateAnalyticsReportRequest', 'ReportError','addVisualChartSheet','addMonthlyComparisonChartSheet','buildReportPdf','analyticsChartDescriptions','analyticsReadingGuide','excelReportNumberFormat','reportYearVariance','varianceReadingNote','analyticsLabel','analyticsIssues','analyticsDocumentChart','analyticsWorksheetRow','renameDocumentSheets',
+  `${standAlone}\nreturn { createAnalyticsReportWorkbook, previousYearDate, compareClientSales, issueText, validateReportIntegrity };`)(getSerieConfig,SALES_SERIES_CONFIG,REPORT_REPRESENTATIVE_NAMES,accountingUnitLabel,null, validateAnalyticsReportRequest, ReportError, addVisualChartSheet, addMonthlyComparisonChartSheet, buildReportPdf, analyticsChartDescriptions, analyticsReadingGuide, excelReportNumberFormat,reportYearVariance,varianceReadingNote,analyticsLabel,analyticsIssues,analyticsDocumentChart,analyticsWorksheetRow,renameDocumentSheets);
 
 function mockXLSX() {
   return {
@@ -411,3 +413,29 @@ test('Nuevos informes contables: filtro de negocio se conserva en todas las cons
   }
   assert.throws(()=>validateAnalyticsReportRequest({...query('registro'),businessUnit:'invalido'}),/Línea de negocio/);
 });
+
+for (const entry of ANALYTICS_REPORTS) {
+  test(`Localización contable/dirección ${entry.id}: Excel y PDF, mismos importes`, async () => {
+    const generate = async language => JSON.parse((await createAnalyticsReportWorkbook({...query(entry.id),language},{model:createModel(),xlsx:mockXLSX()})).buffer);
+    const [es,en]=await Promise.all([generate('es'),generate('en')]);
+    assert.deepEqual(en.SheetNames,es.SheetNames.map(n=>analyticsLabel(n,'en')));
+    assert.notEqual(en.SheetNames[0],es.SheetNames[0]);
+    for (const [i,name] of es.SheetNames.entries()) {
+      const a=es.Sheets[name], b=en.Sheets[en.SheetNames[i]];
+      assert.deepEqual(b.flat().filter(x=>typeof x==='number'),a.flat().filter(x=>typeof x==='number'),name);
+      assert.equal(b.flat().filter(x=>/^Empresa [ABC]$/.test(String(x))).length,a.flat().filter(x=>/^Empresa [ABC]$/.test(String(x))).length);
+    }
+    let pdf;
+    class LocalPdf {
+      constructor(){pdf=this;this.pages=1;this.texts=[];}
+      addPage(){this.pages++;} setPage(){} getNumberOfPages(){return this.pages;}
+      setFillColor(){} rect(){} setFont(){} setFontSize(){} setTextColor(){} setDrawColor(){} line(){} addImage(){}
+      text(value){this.texts.push(value);} splitTextToSize(value){return [value];}
+      output(){return new Uint8Array([37,80,68,70,45]).buffer;}
+    }
+    const out=await createAnalyticsReportWorkbook({...query(entry.id),language:'en'},{model:createModel(),format:'pdf',PdfClass:LocalPdf});
+    assert.match(out.filename,/_en\.pdf$/);
+    assert.ok(pdf.texts.flat().some(t=>String(t).includes(analyticsLabel(entry.title,'en'))),entry.title);
+    assert.notEqual(analyticsLabel(entry.title,'en'),entry.title);
+  });
+}

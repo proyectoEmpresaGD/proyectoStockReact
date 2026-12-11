@@ -16,6 +16,7 @@ import {
 } from '../utils/intrastatDomain.js';
 import XLSX from 'xlsx-js-style';
 import { getPortesProductCodes } from '../services/portesFacturacion.js';
+import { descripcionNcPorPeriodo } from '../utils/intrastatNomenclatura.js';
 import { IntrastatModel } from '../models/Postgres/intrastat.js';
 import { validateIntrastatFile } from '../../shared/intrastatFileValidation.js';
 import { readIntrastatInput } from '../utils/intrastatInput.js';
@@ -315,7 +316,7 @@ export class IntrastatController {
         };
     }
 
-    formatVentasOutputRows(rows) {
+    formatVentasOutputRows(rows, mesIntrastat) {
         return rows.map(row => ({
             'ESTADO MIEMBRO DE PROCEDENCIA/DESTINO (A2)':
                 row[
@@ -326,7 +327,8 @@ export class IntrastatController {
                 row.INCOTERMS ?? '',
 
             DESCRIPCION_MERCANCIA:
-                row.DESCRIPCION_MERCANCIA ?? '',
+                descripcionNcPorPeriodo(row['CODIGO DE LAS MERCANCÍAS '], mesIntrastat) ||
+                row.DESCRIPCION_MERCANCIA || '',
 
             'CODIGO DE LAS MERCANCÍAS ':
                 row[
@@ -645,7 +647,7 @@ export class IntrastatController {
         });
     }
 
-    formatComprasOutputRows(rows) {
+    formatComprasOutputRows(rows, mesIntrastat) {
         return rows.map(row => ({
             'ESTADO MIEMBRO DE PROCEDENCIA/DESTINO (A2)':
                 row[
@@ -656,7 +658,8 @@ export class IntrastatController {
                 row.INCOTERMS ?? '',
 
             DESCRIPCION_MERCANCIA:
-                row.DESCRIPCION_MERCANCIA ?? '',
+                descripcionNcPorPeriodo(row['CODIGO DE LAS MERCANCÍAS '], mesIntrastat) ||
+                row.DESCRIPCION_MERCANCIA || '',
 
             'CODIGO DE LAS MERCANCÍAS ':
                 row['CODIGO DE LAS MERCANCÍAS '] ?? '',
@@ -2286,7 +2289,8 @@ export class IntrastatController {
             const outputRows =
                 this
                     .formatVentasOutputRows(
-                        rowsConImporteAbono
+                        rowsConImporteAbono,
+                        mesIntrastat
                     );
 
             const headers =
@@ -3817,7 +3821,8 @@ export class IntrastatController {
             const outputRows =
                 this.sanitizeRowsForExcel(
                     this.formatComprasOutputRows(
-                        sortedRows
+                        sortedRows,
+                        mesIntrastat
                     )
                 );
 
