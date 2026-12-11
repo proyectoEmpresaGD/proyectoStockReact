@@ -72,7 +72,7 @@ test('las dos rutas de informes tienen protección y la interfaz solo se muestra
   assert.match(service,/async function listReportRepresentatives\(user\) \{\s*if \(!isFairReportAdmin\(user\)\)/);
   assert.match(service,/async function getFairReport\(\{fair,representativeCode\},user\) \{\s*if \(!isFairReportAdmin\(user\)\)/);
   assert.match(page,/const canDownloadReports=String\(user\?\.role \?\? ''\)\.trim\(\)\.toLowerCase\(\)==='admin'/);
-  assert.match(page,/\{canDownloadReports && <section/);
+  assert.match(page,/\{canDownloadReports && \(!compact\|\|reportsOpen\) && <section/);
 });
 
 
@@ -82,14 +82,14 @@ test('la ficha de Ferias muestra al registrador como campo obligatorio de solo l
   assert.match(page,/id=\"ferias-registrador\"/);
   assert.match(page,/value=\{registrarName \|\| 'Usuario no identificado'\} readOnly/);
   assert.match(page,/kind==='NUEVO'&&!hasAssignedRepresentative/);
-  assert.match(page,/disabled=\{working\|\|checking\|\|!registrarName\|\|\(kind==='NUEVO'&&!hasAssignedRepresentative\)/);
+  assert.match(page,/disabled=\{working\|\|!registrarName\|\|\(kind==='NUEVO'&&!hasAssignedRepresentative\)/);
 });
 
 test('contactos nuevos sin representante se rechazan en backend, preservando clientes existentes',()=>{
   const service=readFileSync(new URL('../services/feriasService.js',import.meta.url),'utf8');
   assert.match(service,/getFairRepresentative\(user, client, data\.clientKind\)/);
   assert.match(service,/requireFairNewClientRepresentative\(data\.clientKind, assigned\)/);
-  assert.match(service,/if \(data\.clientKind === 'EXISTENTE'\) client = await selectClient/);
+  assert.match(service,/if \(data\.clientKind === 'EXISTENTE'\) \{\s*client = await selectClient\(data\.client\.code, user, db\)/);
 });
 
 

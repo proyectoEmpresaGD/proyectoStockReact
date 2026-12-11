@@ -12,7 +12,9 @@ test('la solicitud no requiere comprobar inventario ni llama al lector de stock'
  assert.doesNotMatch(store,/inventory\(|assertAvailability\(|stockReader\(|FERIA_STOCK/);
  assert.match(store,/validateFairProductLines\(data.lines, rows\)/);
  assert.match(store,/FROM productos/);
- assert.doesNotMatch(page.match(/<button disabled=\{working\|\|!registrarName[^\n]*/)[0],/availability/);
+ const submitButtons=[...page.matchAll(/<button\b[^>]*onClick=\{submit\}[^>]*>/g)].map(m=>m[0]);
+ assert.equal(submitButtons.length,3);
+ for(const button of submitButtons)assert.doesNotMatch(button,/availability|checking/);
 });
 test('la consulta opcional ya no resta las solicitudes de feria',()=>{
  const inventory=service.split('async function inventory')[1].split('async function checkAvailability')[0];

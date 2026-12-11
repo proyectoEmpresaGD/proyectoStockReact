@@ -10,7 +10,7 @@ export async function resizeImage(file) {
     });
     if (!image.width || !image.height) throw new Error('La imagen no contiene dimensiones válidas.');
     // Reducir la transferencia a la tablet y respetar el límite del endpoint OCR.
-    let maxSide=1280;
+    let maxSide=1800;
     for (let attempt=0;attempt<5;attempt++) {
       const scale=Math.min(1,maxSide/Math.max(image.width,image.height));
       const canvas=document.createElement('canvas');
@@ -20,8 +20,8 @@ export async function resizeImage(file) {
       if(!ctx) throw new Error('Esta tablet no puede procesar la fotografía. Utiliza los campos manuales.');
       ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
-      const data=canvas.toDataURL('image/jpeg',attempt<2?0.74:0.65);
-      if(data.startsWith('data:image/jpeg;base64,') && data.length<670000) return {name:'tarjeta.jpg',data};
+      const data=canvas.toDataURL('image/jpeg',attempt<2?0.88:0.76);
+      if(data.startsWith('data:image/jpeg;base64,') && data.length<850000) return {name:'tarjeta.jpg',data};
       maxSide=Math.round(maxSide*0.78);
     }
     throw new Error('La foto es demasiado grande. Acerca la tarjeta y vuelve a hacer una foto más nítida.');

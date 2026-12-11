@@ -34,3 +34,23 @@ test('rechaza cero caras, tres caras y una segunda imagen inválida sin llamar a
  for(const input of [[],[image,image,image],[image,{data:'invalid'}]]) await assert.rejects(ocr.extract(input),e=>e.status===400);
  assert.equal(calls,0);
 });
+
+test('solicita JSON Schema y conserva campos de texto exactos, incluidos correos adicionales', async()=>{
+ const ocr=createFairCardOcr({env:{NVIDIA_API_KEY:' simulada ',FERIAS_OCR_MODEL:' modelo-test '},fetchImpl:async(_url,options)=>{
+  const payload=JSON.parse(options.body);assert.equal(payload.model,'modelo-test');assert.equal(options.headers.Authorization,'Bearer simulada');
+  assert.equal(payload.response_format.type,'json_schema');assert.equal(payload.response_format.json_schema.schema.properties.alternateEmail.type,'string');
+  return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:'```json\n'+JSON.stringify({company:'Étoffes',postalCode:'00120',phone:'+33 01 00 00 00',alternateEmail:'other@example.com',billingEmail:'billing@example.com',email:'mal formado',unknown:'bad'})+'\n```'}}]})};
+ }});
+ const r=await ocr.extract(image);assert.equal(r.company,'Étoffes');assert.equal(r.postalCode,'00120');assert.equal(r.phone,'+33 01 00 00 00');assert.equal(r.alternateEmail,'other@example.com');assert.equal(r.billingEmail,'billing@example.com');assert.equal(r.email,'');assert.equal(r.unknown,undefined);
+});
+test('no declara éxito con respuesta vacía, ilegible o solo campos desconocidos',async()=>{
+ for(const value of [{},{email:'invalid'},{unknown:'x'},{company:'  '}]){
+  const ocr=createFairCardOcr({env:{NVIDIA_API_KEY:'test'},fetchImpl:async()=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]})})});
+  await assert.rejects(ocr.extract(image),e=>e.code==='FERIAS_OCR_SIN_DATOS'&&e.status===422);
+ }
+});
+test('rechaza respuestas pendientes, truncadas y errores de modelo con mensajes específicos',async()=>{
+ for(const [response,code] of [[{ok:true,status:202},'FERIAS_OCR_PENDIENTE'],[{ok:false,status:400},'FERIAS_OCR_MODELO'],[{ok:true,json:async()=>({choices:[{finish_reason:'length'}]})},'FERIAS_OCR_INCOMPLETO'],[{ok:true,json:async()=>{throw Object.assign(Error(),{name:'TimeoutError'})}},'FERIAS_OCR_TIMEOUT']]){
+  const ocr=createFairCardOcr({env:{NVIDIA_API_KEY:'test'},fetchImpl:async()=>response});await assert.rejects(ocr.extract(image),e=>e.code===code);
+ }
+});

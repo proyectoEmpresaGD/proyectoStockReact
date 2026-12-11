@@ -3,10 +3,11 @@ import SearchBarClients from '../components/clientes/SearchBarClients.jsx';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
 import { FAIR_CLIENT_GROUPS, emptyFairClient, fairClientCompletion } from '../../shared/feriasClientFields.js';
 import { requestFerias, downloadFeriasReport } from '../utils/feriasApi.js';
-import { mergeDetectedClientFields } from '../features/ferias/cardFields.js';
+import { reconcileCardReading } from '../features/ferias/cardFields.js';
 import { resizeImage, clipboardImage } from '../features/ferias/cardImages.js';
+import { fairCustomerError, FAIR_MOBILE_QUERY } from '../features/ferias/mobileFlow.js';
 import { newFairRequestId } from '../utils/feriasRequestId.js';
-import { FiCamera, FiCheckCircle, FiClipboard, FiMail, FiPlus, FiSearch, FiTrash2, FiUsers, FiShield, FiRefreshCw, FiPackage } from 'react-icons/fi';
+import { FiCamera, FiCheckCircle, FiClipboard, FiMail, FiPlus, FiSearch, FiTrash2, FiUsers, FiShield, FiRefreshCw, FiPackage, FiClock, FiArrowLeft, FiChevronDown } from 'react-icons/fi';
 
 const blankClient = emptyFairClient;
 const big = 'min-h-[52px] rounded-xl px-5 py-3 text-base font-semibold focus-visible:ring-4 focus-visible:ring-blue-300 transition disabled:opacity-50 disabled:cursor-not-allowed';
@@ -26,14 +27,30 @@ export default function FeriasPage() {
   const registrarName=[user?.nombre,user?.apellido1,user?.apellido2]
     .map(value=>String(value ?? '').trim()).filter(Boolean).join(' ') || String(user?.username ?? '').trim();
   const hasAssignedRepresentative=Boolean(String(user?.codrepre ?? '').trim());
+  const [compact,setCompact]=useState(()=>typeof window!=='undefined'&&window.matchMedia(FAIR_MOBILE_QUERY).matches);
+  useEffect(()=>{const media=window.matchMedia(FAIR_MOBILE_QUERY);const sync=()=>setCompact(media.matches);sync();media.addEventListener('change',sync);return()=>media.removeEventListener('change',sync);},[]);
+  const [keyboardOpen,setKeyboardOpen]=useState(false);
+  useEffect(()=>{
+    const viewport=window.visualViewport;
+    if(!compact||!viewport){setKeyboardOpen(false);return;}
+    const sync=()=>setKeyboardOpen(window.innerHeight-viewport.height>150);
+    sync();viewport.addEventListener('resize',sync);
+    return()=>viewport.removeEventListener('resize',sync);
+  },[compact]);
+  const [mobileStep,setMobileStep]=useState('customer');
+  const [captureOpen,setCaptureOpen]=useState(false);
+  const mobileHeading=useRef(null);
+  const focusStep=useRef(false);
   const [type,setType]=useState('CONTACTO');
-  const [kind,setKind]=useState('NUEVO');
+  const [kind,setKind]=useState(()=>compact?'EXISTENTE':'NUEVO');
+  const mobileOrder=compact&&type==='PEDIDO'&&mobileStep==='order';
   const [fair,setFair]=useState('');
   const [fairSelection,setFairSelection]=useState('');
   const submitLock=useRef(false);
   const [client,setClient]=useState(blankClient);
   const completion = fairClientCompletion(client);
   const [clientCode,setClientCode]=useState('');
+  const mobileClientPending=compact&&kind==='EXISTENTE'&&!clientCode;
   const [clientQuery,setClientQuery]=useState('');
   const [clientOptions,setClientOptions]=useState([]);
   const [productQuery,setProductQuery]=useState('');
@@ -56,14 +73,20 @@ export default function FeriasPage() {
   const sendThankYou=thankYou&&validClientEmail;
   const [language,setLanguage]=useState('es');
   const [privacy,setPrivacy]=useState(false);
-  const [allowExternalOcr,setAllowExternalOcr]=useState(false);
-  const [ocrConfigured,setOcrConfigured]=useState(false);
+  const cardBusy=useRef(false);
+  const cardVersion=useRef(0);
+  const cardRequest=useRef(null);
+  const previousAuto=useRef({});
+  const [ocrConfigured,setOcrConfigured]=useState(null);
   const [mailTestRecipient,setMailTestRecipient]=useState(null);
   const [ocrNotice,setOcrNotice]=useState(null);
+  const captureToggle=useRef(null);
+  useEffect(()=>{if(compact&&!captureOpen&&ocrNotice&&!ocrNotice.error)captureToggle.current?.focus({preventScroll:true});},[compact,captureOpen,ocrNotice]);
   const [cardPhotos,setCardPhotos]=useState([null,null]);
-  const clearCard=()=>{setCardPhotos([null,null]);setOcrNotice(null);setAllowExternalOcr(false);};
+  const clearCard=()=>{setCardPhotos([null,null]);setOcrNotice(null);cardVersion.current++;cardRequest.current?.abort();previousAuto.current={};setCaptureOpen(false);};
   const [checking,setChecking]=useState(false);
   const [working,setWorking]=useState(false);
+  useEffect(()=>()=>{cardVersion.current++;cardRequest.current?.abort();},[]);
   const [workLabel,setWorkLabel]=useState('');
   const [recentStatus,setRecentStatus]=useState('idle');
   const availabilityVersion=useRef(0);
@@ -74,6 +97,9 @@ export default function FeriasPage() {
   useEffect(()=>{setAvailability(null);setStockError('');setChecking(false);return()=>{availabilityVersion.current++;stockRequest.current?.abort();stockRequest.current=null;};},[token]);
   const [message,setMessage]=useState('');
   const [receipt,setReceipt]=useState(null);
+  const receiptHeading=useRef(null);
+  useEffect(()=>{if(compact&&!receipt&&focusStep.current){focusStep.current=false;mobileHeading.current?.focus({preventScroll:true});mobileHeading.current?.scrollIntoView({block:'start'});}},[compact,mobileOrder,receipt]);
+  useEffect(()=>{if(compact&&receipt){receiptHeading.current?.focus({preventScroll:true});receiptHeading.current?.scrollIntoView({block:'start'});}},[compact,receipt]);
   const [recent,setRecent]=useState([]);
   const [recentOpen,setRecentOpen]=useState(false);
   const [reportsOpen,setReportsOpen]=useState(false);
@@ -89,7 +115,8 @@ export default function FeriasPage() {
   const requestKey=useRef(null);
   if (requestKey.current === null) requestKey.current = newFairRequestId();
   const messageRef=useRef(null);
-  useEffect(()=>{api('/estado').then(data=>{setOcrConfigured(data.ocrConfigured);setMailTestRecipient(data.mailTestMode ? data.mailTestRecipient : null);}).catch(()=>{});},[token]);
+  const [statusRetry,setStatusRetry]=useState(0);
+  useEffect(()=>{const controller=new AbortController();api('/estado',{signal:controller.signal}).then(data=>{if(controller.signal.aborted)return;setOcrConfigured(data.ocrConfigured===true);setMailTestRecipient(data.mailTestMode ? data.mailTestRecipient : null);}).catch(()=>{if(!controller.signal.aborted)setOcrConfigured('error');});return()=>controller.abort();},[token,statusRetry]);
   const loadFairClientSuggestions=async(value,{signal})=>{
     const data=await api(`/clientes?q=${encodeURIComponent(value.trim())}`,{signal});
     if(!Array.isArray(data.clients))throw new Error('Respuesta de clientes inválida.');
@@ -104,9 +131,20 @@ export default function FeriasPage() {
       .then(data=>{if(!controller.signal.aborted&&version===productSearchVersion.current){if(!Array.isArray(data.products))throw new Error('Respuesta de artículos inválida.');setProductOptions(data.products);setProductSearchState('success');}}).catch(e=>{if(!controller.signal.aborted&&version===productSearchVersion.current){setProductOptions([]);setProductSearchState('error');}}),180);
     return()=>{clearTimeout(t);controller.abort();};
   },[productQuery,type,token]);
-  const warn=(value)=>{setMessage(value);messageRef.current?.scrollIntoView({behavior:'smooth',block:'nearest'});};
-  const updateClient=(key,value)=>setClient(old=>({...old,[key]:value}));
-  const reset=()=>{productSearchVersion.current++;clearCard();requestKey.current=newFairRequestId();setClient(blankClient());setClientCode('');setClientQuery('');setClientOptions([]);setProductQuery('');setProductOptions([]);setLines([]);setProductNotice('');
+  const warn=(value)=>{setMessage(value);};
+  useEffect(()=>{if(message){messageRef.current?.scrollIntoView({block:'nearest'});}},[message]);
+  const goToCustomer=()=>{focusStep.current=true;setMobileStep('customer');setMessage('');};
+  const customerError=()=>fairCustomerError({registrarName,hasAssignedRepresentative,fair,kind,clientCode,client,validClientEmail,privacy});
+  const startMobileOrder=()=>{if(working||cardBusy.current)return;const error=customerError();if(error)return warn(error);setMessage('');setRecentOpen(false);setReportsOpen(false);setType('PEDIDO');focusStep.current=true;setMobileStep('order');};
+  const cancelMobileOrder=()=>{if(working||cardBusy.current)return;if(lines.length&&!window.confirm('¿Descartar los artículos de esta solicitud y registrar solo el contacto?'))return;productSearchVersion.current++;setType('CONTACTO');setMobileStep('customer');setLines([]);setProductQuery('');setProductOptions([]);setProductNotice('');setDelivery('');setDeliveryAddress('');invalidateAvailability();setMessage('');};
+  const selectClientKind=(next,{openCapture=false}={})=>{
+    if(working||cardBusy.current)return;
+    if(kind===next){if(openCapture)setCaptureOpen(true);return;}
+    clearCard();setPrivacy(false);setKind(next);setClientOptions([]);setClient(blankClient());setClientCode('');setClientQuery('');setThankYou(true);invalidateAvailability();setMessage('');
+    if(openCapture)setCaptureOpen(true);
+  };
+  const updateClient=(key,value)=>{delete previousAuto.current[key];setClient(old=>({...old,[key]:value}));};
+  const reset=()=>{setMobileStep('customer');if(compact){focusStep.current=true;setType('CONTACTO');setKind('EXISTENTE');}productSearchVersion.current++;clearCard();requestKey.current=newFairRequestId();setClient(blankClient());setClientCode('');setClientQuery('');setClientOptions([]);setProductQuery('');setProductOptions([]);setLines([]);setProductNotice('');
     invalidateAvailability();setMessage('');setReceipt(null);setNotes('');setDelivery('');setDeliveryAddress('');setPrivacy(false);setThankYou(true);setLanguage('es');};
   const chooseExisting=(item)=>{setClientCode(item.code);setClient({...blankClient(),...item});setClientQuery(`${item.company} (${item.code})`);setClientOptions([]);setThankYou(true);invalidateAvailability();};
   const addProduct=(p)=>{
@@ -134,12 +172,14 @@ export default function FeriasPage() {
     finally{if(stockRequest.current===controller){stockRequest.current=null;setChecking(false);}}
   };
   const captureFile=async(file,side)=>{
-    if(!file||working)return;
+    if(!file||working||cardBusy.current)return;
+    cardBusy.current=true;
+    const version=cardVersion.current;
     setWorking(true);setWorkLabel('Preparando imagen…');setOcrNotice(null);
     try {
       const image=await resizeImage(file);
-      setCardPhotos(old=>old.map((photo,index)=>index===side?image:photo));
-    }catch(err){setOcrNotice({error:true,text:err.message});}finally{setWorking(false);}
+      if(version===cardVersion.current)setCardPhotos(old=>old.map((photo,index)=>index===side?image:photo));
+    }catch(err){if(version===cardVersion.current)setOcrNotice({error:true,text:err.message});}finally{cardBusy.current=false;if(version===cardVersion.current)setWorking(false);}
   };
   const captureCard=(e,side)=>{const file=e.target.files?.[0];e.target.value='';void captureFile(file,side);};
   const pasteCard=(e,side)=>{
@@ -150,15 +190,27 @@ export default function FeriasPage() {
     void captureFile(file,side);
   };
   const readCard=async()=>{
-    if(working||!cardPhotos[0])return;
-    if(!allowExternalOcr){setOcrNotice({error:true,text:'Marca la autorización para la lectura automática.'});return;}
+    if(working||cardBusy.current||!cardPhotos.some(Boolean))return;
+    cardBusy.current=true;
+    const version=cardVersion.current;
+    const controller=new AbortController();cardRequest.current=controller;
+    const timer=setTimeout(()=>controller.abort(new DOMException('Tiempo agotado','TimeoutError')),42000);
     setWorking(true);setWorkLabel('Leyendo tarjeta…');setOcrNotice(null);
     try {
       const images=cardPhotos.filter(Boolean);
-      const data=await api('/tarjeta/leer',{method:'POST',body:JSON.stringify({...((images.length===1)?{image:images[0]}:{images}),allowExternalOcr:true}),signal:AbortSignal.timeout(42000)});
-      setClient(old=>mergeDetectedClientFields(old,data.fields));
-      setOcrNotice({error:false,text:`${images.length===2?'Ambas caras leídas':'Tarjeta leída'}. Se han conservado los campos ya rellenados. Revisa los datos; si hay diferencias, corrígelas manualmente.`});
-    }catch(err){setOcrNotice({error:true,text:err.message});}finally{setWorking(false);}
+      // The informed, explicit button action authorizes this one external reading.
+      const data=await api('/tarjeta/leer',{method:'POST',body:JSON.stringify({...((images.length===1)?{image:images[0]}:{images}),allowExternalOcr:true}),signal:controller.signal});
+      if(version!==cardVersion.current)return;
+      if(controller.signal.aborted)throw new Error('La lectura ha tardado demasiado. Puedes volver a intentarlo.');
+      const count=Object.values(data?.fields||{}).filter(v=>typeof v==='string'&&v.trim()).length;
+      if(!count)throw new Error('No se han identificado datos legibles en la tarjeta. Prueba con otra foto.');
+      // Inputs are locked during reading, so the snapshot cannot overwrite a concurrent edit.
+      const result=reconcileCardReading(client,data.fields,previousAuto.current);
+      previousAuto.current=result.auto;setClient(result.client);
+      setCaptureOpen(false);
+      setOcrNotice({error:false,text:`${images.length===2?'Ambas caras leídas':'Tarjeta leída'}: ${count} datos reconocidos. Comprueba los campos; los datos introducidos manualmente se conservan.`});
+    }catch(err){if(version===cardVersion.current)setOcrNotice({error:true,text:err.message});}
+    finally{clearTimeout(timer);cardBusy.current=false;if(cardRequest.current===controller)cardRequest.current=null;if(version===cardVersion.current)setWorking(false);}
   };
   const loadReports=async()=>{
     if(!canDownloadReports)return;
@@ -197,15 +249,9 @@ export default function FeriasPage() {
     catch(e){warn(e.message);}finally{setClosing(null);}
   };
   const submit=async()=>{
-    if(working||receipt||submitLock.current)return;
-    if(!registrarName)return warn('No se puede identificar al usuario conectado. Vuelve a iniciar sesión.');
-    if(kind==='NUEVO'&&!hasAssignedRepresentative)return warn('Tu usuario no tiene representante comercial asignado. Solicita al administrador que lo configure antes de registrar clientes nuevos.');
-    if((fair.trim().length<3||fair.trim()==='__other__'))return warn('Indica en qué feria se realizó el contacto.');
-    if(kind==='EXISTENTE'&&!clientCode)return warn('Selecciona un cliente de los resultados del buscador.');
-    if(kind==='NUEVO'&&(!client.company.trim()||!client.contact.trim()))return warn('Completa la empresa y la persona de contacto.');
-    if(kind==='NUEVO'&&!client.email.trim()&&!client.phone.trim()&&!client.mobile.trim())return warn('Indica al menos un correo, teléfono o móvil.');
-    if(client.email.trim()&&!validClientEmail)return warn('Revisa el correo electrónico del cliente.');
-    if(kind==='NUEVO'&&!privacy)return warn('Confirma que el cliente facilitó sus datos para esta gestión.');
+    if(working||cardBusy.current||receipt||submitLock.current)return;
+    const error=customerError();
+    if(error){if(mobileOrder){focusStep.current=true;setMobileStep('customer');}return warn(error);}
     if(type==='PEDIDO'&&!quantitiesReady)return warn('Añade artículos con cantidades válidas (unidades enteras y máximo 100.000).');
     submitLock.current=true;
     invalidateAvailability();
@@ -214,8 +260,9 @@ export default function FeriasPage() {
     }catch(e){warn(`${e.message} Si el envío se interrumpió, no repitas a ciegas: conserva la pantalla y consulta el estado de la solicitud.`);}
     finally{submitLock.current=false;setWorking(false);}
   };
-  return <div className="cjm-phase5c-ferias mx-auto max-w-5xl space-y-5 p-4 pb-32 text-slate-900 sm:p-6">
-    <header className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+  return <div className="cjm-phase5c-ferias fair-mobile-redesign mx-auto max-w-5xl space-y-5 p-4 pb-32 text-slate-900 sm:p-6" data-mobile-step={receipt?'receipt':mobileOrder?'order':'customer'} data-keyboard-open={keyboardOpen?'true':'false'} data-client-pending={mobileClientPending?'true':'false'}>
+    {compact&&<header className="fair-mobile-header"><div><p className="fair-mobile-eyebrow">Stock+ · CJM Group</p><h1>Ferias</h1></div><div className="fair-mobile-tools"><button type="button" aria-label="Historial de solicitudes" aria-expanded={recentOpen} disabled={working||recentStatus==='loading'} onClick={()=>recentOpen?setRecentOpen(false):loadRecent()}><FiClock aria-hidden="true"/><span>Historial</span></button>{canDownloadReports&&<button type="button" aria-label="Informes de feria" aria-expanded={reportsOpen} disabled={working||reportLoading} onClick={()=>reportsOpen?setReportsOpen(false):loadReports()}><FiUsers aria-hidden="true"/><span>Informes</span></button>}</div></header>}
+    <header className="fair-desktop-header overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-7">
         <img src="/logos/CJM%20marca%20negro.png" alt="Logotipo CJM" className="h-14 w-28 object-contain object-left" />
         <div className="text-right"><p className="text-xs font-bold tracking-[.22em] text-slate-500">CJM GROUP</p><p className="mt-1 text-sm text-slate-600">Ferias · Área comercial</p></div>
@@ -227,11 +274,11 @@ export default function FeriasPage() {
         <div className="flex flex-wrap gap-2 pt-1 text-sm text-slate-700"><span className="rounded-full bg-slate-100 px-3 py-2">1. Feria y gestión</span><span className="rounded-full bg-slate-100 px-3 py-2">2. Cliente</span><span className="rounded-full bg-slate-100 px-3 py-2">3. {type==='PEDIDO'?'Artículos':'Revisar y enviar'}</span>{type==='PEDIDO'&&<span className="rounded-full bg-slate-100 px-3 py-2">4. Revisar y enviar</span>}</div>
       </div>
     </header>
-    {mailTestRecipient&&<div role="status" className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-base font-semibold text-amber-950">
-      Modo prueba de correos activado: todas las notificaciones y agradecimientos se enviarán únicamente a <strong>{mailTestRecipient}</strong>. Ningún cliente recibirá correos de esta prueba.
+    {mailTestRecipient&&<div role="status" className="fair-test-notice rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-base font-semibold text-amber-950">
+      {compact?<>Modo prueba · Solo <strong>{mailTestRecipient}</strong> recibirá correos.</>:<>Modo prueba de correos activado: todas las notificaciones y agradecimientos se enviarán únicamente a <strong>{mailTestRecipient}</strong>. Ningún cliente recibirá correos de esta prueba.</>}
     </div>}
-    {canDownloadReports && <section className={`${panel} space-y-3`}>
-      <button type="button" onClick={loadReports} className={`${big} w-full border-2 border-blue-200 bg-blue-50 text-left text-blue-900`}>
+    {canDownloadReports && (!compact||reportsOpen) && <section className={`${panel} space-y-3 fair-mobile-history`}>
+      <button type="button" onClick={loadReports} className={`${big} fair-desktop-copy w-full border-2 border-blue-200 bg-blue-50 text-left text-blue-900`}>
         <FiUsers className="mr-2 inline"/> Visitantes por representante · Informe de feria
       </button>
       {reportsOpen && <div className="space-y-4 rounded-xl bg-slate-50 p-4">
@@ -256,9 +303,9 @@ export default function FeriasPage() {
         {reportMessage&&<p role="status" className="rounded-xl bg-white p-3 text-sm font-semibold">{reportMessage}</p>}
       </div>}
     </section>}
-    <section className={`${panel} space-y-3`}>
-      <button aria-expanded={recentOpen} disabled={recentStatus==='loading'} onClick={loadRecent} className={`${big} w-full border border-slate-300 bg-slate-50 text-left`}>
-        <FiClipboard className="mr-2 inline"/> Mis solicitudes recientes / seguimiento
+    {(!compact||recentOpen)&&<section className={`${panel} space-y-3 fair-mobile-history`}>
+      <button aria-expanded={recentOpen} disabled={recentStatus==='loading'} onClick={loadRecent} className={`${big} fair-history-refresh w-full border border-slate-300 bg-slate-50 text-left`}>
+        <FiClipboard className="mr-2 inline"/> {compact?'Actualizar historial':'Mis solicitudes recientes / seguimiento'}
       </button>
       {recentOpen&&<div className="space-y-3">
         {recentStatus==='loading'&&<p role="status">Cargando solicitudes…</p>}
@@ -277,15 +324,17 @@ export default function FeriasPage() {
           </div>}
         </div>)}
       </div>}
-    </section>
-    {receipt ? <section className={panel} role="status">
-      <FiCheckCircle size={36} className="text-emerald-700"/><h2 className="mt-3 text-2xl font-bold">Solicitud guardada</h2>
+    </section>}
+    {receipt&&message&&<div role="alert" className="rounded-xl bg-amber-50 p-3 text-amber-950">{message}</div>}
+    {receipt ? <section className={`${panel} fair-receipt`} role="status">
+      <FiCheckCircle size={36} className="text-emerald-700"/><h2 ref={receiptHeading} tabIndex={-1} className="fair-step-heading mt-3 text-2xl font-bold">Solicitud guardada</h2>
       <p className="my-2">{receipt.message}</p><p className="break-all text-sm text-slate-600">Referencia: {receipt.id}</p>
       <div className="mt-3 space-y-1">{receipt.mails?.map(m=><p key={m.destino_tipo}>{mailTestRecipient ? (m.destino_tipo==='INTERNO'?'Notificación interna de prueba':'Agradecimiento de prueba') : (m.destino_tipo==='INTERNO'?'Correo a pedidos':'Agradecimiento al cliente')}: <b>{m.estado==='ENVIADO'?'Enviado':'Pendiente de revisión'}</b></p>)}</div>
       <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No se ha creado un pedido en CDI ni se han reservado metros.</p>
-      <button className={`${big} mt-5 bg-slate-900 text-white`} onClick={reset}>Registrar otro contacto o pedido</button>
-    </section> : <fieldset disabled={working} aria-busy={working} className="m-0 min-w-0 space-y-5 border-0 p-0">
-      <section className={panel}>
+      <button className={`${big} mt-5 bg-slate-900 text-white`} onClick={reset}>{compact?'Siguiente cliente':'Registrar otro contacto o pedido'}</button>
+    </section> : <fieldset disabled={working} aria-busy={working} className="fair-flow m-0 min-w-0 space-y-5 border-0 p-0">
+      <section className={`${panel} fair-event`} hidden={mobileOrder}>
+        <div className="fair-desktop-setup">
         <h2 className="mb-3 text-xl font-bold">1. ¿Qué necesitas hacer?</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button type="button" aria-pressed={type==='CONTACTO'} disabled={working} onClick={()=>{if(type==='CONTACTO')return;productSearchVersion.current++;setType('CONTACTO');invalidateAvailability();}} className={`${big} flex items-center gap-3 border-2 text-left ${type==='CONTACTO'?'border-blue-700 bg-blue-50':'border-slate-200 bg-white'}`}><FiUsers size={28}/> Registrar visita (cliente nuevo o existente)</button>
@@ -301,18 +350,20 @@ export default function FeriasPage() {
             Tu usuario no tiene representante comercial asignado. Solicita al administrador que lo configure antes de registrar contactos o pedidos de clientes nuevos. Los clientes existentes mantienen el representante asignado en el ERP.
           </p>}
         </div>
-        <label className="mt-5 block font-semibold" htmlFor="fair">Nombre de la feria *</label>
+        </div>
+        <label className="fair-event-label mt-5 block font-semibold" htmlFor="fair">{compact?'Feria actual':'Nombre de la feria *'}</label>
         <select id="fair" className={`${field} mt-2`} disabled={working} value={fairSelection} onChange={e=>{const value=e.target.value;setFairSelection(value);setFair(value==='__other__'?'':value);}}>
           <option value="">Seleccionar feria</option>{habitualFairs.map(name=><option key={name} value={name}>{name}</option>)}<option value="__other__">Otra feria…</option>
         </select>
         {fairSelection==='__other__'&&<input aria-label="Nombre de otra feria" className={`${field} mt-2`} disabled={working} value={fair} onChange={e=>setFair(e.target.value)} maxLength={120} placeholder="Escribe el nombre de la feria"/>}
       </section>
-      <section className={panel}>
-        <h2 className="mb-4 text-xl font-bold">2. Datos del cliente</h2>
-        <p className="mb-4 rounded-xl bg-blue-50 p-3 text-sm font-semibold text-blue-950">Si el visitante ya es cliente de CJM, selecciónalo en «Ya es cliente» aunque solo venga a saludarnos. Así figurará correctamente como visitante en el Excel de su representante.</p>
-        <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <button type="button" aria-pressed={kind==='EXISTENTE'} className={`${big} border-2 ${kind==='EXISTENTE'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>{if(kind==='EXISTENTE')return;clearCard();setKind('EXISTENTE');setClientOptions([]);setClient(blankClient());setClientCode('');setClientQuery('');setThankYou(true);invalidateAvailability();}}>Ya es cliente</button>
-          <button type="button" aria-pressed={kind==='NUEVO'} className={`${big} border-2 ${kind==='NUEVO'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>{if(kind==='NUEVO')return;clearCard();setKind('NUEVO');setClientOptions([]);setClient(blankClient());setClientCode('');setClientQuery('');setThankYou(true);invalidateAvailability();}}>Es un cliente nuevo</button>
+      <section className={`${panel} fair-customer`} hidden={mobileOrder}>
+        <h2 ref={mobileOrder?null:mobileHeading} tabIndex={-1} className="fair-step-heading mb-4 text-xl font-bold">{compact?'01 · Cliente':'2. Datos del cliente'}</h2>
+        {compact&&kind==='NUEVO'&&!hasAssignedRepresentative&&<p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">Tu usuario no tiene representante asignado. Puedes registrar clientes existentes.</p>}
+        <p className="fair-desktop-copy mb-4 rounded-xl bg-blue-50 p-3 text-sm font-semibold text-blue-950">Si el visitante ya es cliente de CJM, selecciónalo en «Ya es cliente» aunque solo venga a saludarnos. Así figurará correctamente como visitante en el Excel de su representante.</p>
+        <div className="fair-customer-tabs mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button type="button" aria-pressed={kind==='EXISTENTE'} className={`${big} border-2 ${kind==='EXISTENTE'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>selectClientKind('EXISTENTE')}>Ya es cliente</button>
+          <button type="button" aria-pressed={kind==='NUEVO'} className={`${big} border-2 ${kind==='NUEVO'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>selectClientKind('NUEVO')}>{compact?'Cliente nuevo':'Es un cliente nuevo'}</button>
         </div>
         {kind==='EXISTENTE'?<>
           {!clientCode&&<div><SearchBarClients
@@ -320,69 +371,80 @@ export default function FeriasPage() {
             suggestions={clientOptions} setSuggestions={setClientOptions}
             handleSuggestionClick={option=>chooseExisting(option.fairClient)} handleSearchEnter={()=>{}}
             searchScope="ferias" loadSuggestions={loadFairClientSuggestions}
-            label="Buscar cliente por empresa, código, NIF, correo o localidad"
+            label={compact?"Buscar cliente":"Buscar cliente por empresa, código, NIF, correo o localidad"}
             placeholder="Empresa, código, NIF, correo…" showSearchButton={false}
             debounceMs={180} selectFirstOnEnter trustServerMatches
             suggestionDetail={item=>[item.fairClient.city,item.fairClient.country].filter(Boolean).join(' · ')}
-          /></div>}
+          />{compact&&<div className="fair-quick-capture"><span>¿Es un contacto nuevo?</span><button type="button" className={`${big} fair-capture-toggle w-full bg-slate-900 text-white`} onClick={()=>selectClientKind('NUEVO',{openCapture:true})}><FiCamera aria-hidden="true"/> Leer tarjeta</button><button type="button" className="fair-secondary-action" onClick={()=>selectClientKind('NUEVO')}>Introducir datos manualmente</button></div>}</div>}
           {!!clientCode&&<><p className="mt-3 rounded-xl bg-emerald-50 p-3 text-emerald-900">Cliente seleccionado: <strong>{client.company}</strong> · {clientCode}</p><button type="button" className={`${big} mt-2 border border-slate-300`} onClick={()=>{setClientCode('');setClient(blankClient());setClientQuery('');setClientOptions([]);setThankYou(true);invalidateAvailability();}}>Cambiar cliente</button>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">{[['contact','Persona de contacto'],['email','Correo electrónico'],['phone','Teléfono']].map(([key,label])=><label key={key}>{label}<input className={field} disabled={working} value={client[key]||''} onChange={e=>updateClient(key,e.target.value)}/></label>)}</div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">{[['contact','Persona de contacto','text'],['email','Correo electrónico','email'],['phone','Teléfono','tel'],['mobile','Móvil','tel']].map(([key,label,inputType])=><label key={key} className={key==='mobile'?'fair-existing-mobile-field':''}>{label}<input type={inputType} className={field} disabled={working} value={client[key]||''} onChange={e=>updateClient(key,e.target.value)}/></label>)}</div>
           <details className="mt-3"><summary className="cursor-pointer font-semibold">Ver ficha completa</summary>{client.representativeCode&&<p className="mt-2 text-sm">Representante: {client.representativeCode}</p>}{FAIR_CLIENT_GROUPS.map(g=><div key={g.id} className="mt-3"><h3 className="font-semibold">{g.title}</h3>{g.fields.filter(([key])=>client[key]).map(([key,label])=><p key={key} className="text-sm">{label}: {client[key]}</p>)}</div>)}</details></>}
         </>:<>
           <div className="fair-card-capture rounded-xl bg-blue-50 p-4 text-sm text-blue-950" aria-busy={working}>
-            <strong>¿Te han entregado una tarjeta de visita?</strong> Fotografía, selecciona o pega una o ambas caras con buena luz. El sistema rellenará únicamente los datos que pueda leer y podrás corregirlos antes de enviar.
-            <label className="mt-3 flex gap-3"><input type="checkbox" className="h-6 w-6" checked={allowExternalOcr} disabled={working} onChange={e=>setAllowExternalOcr(e.target.checked)}/> Autorizo el uso del servicio externo de lectura de imágenes para esta tarjeta.</label>
-            {ocrConfigured?<div className="mt-3 space-y-3">
+            {compact&&<button type="button" ref={captureToggle} aria-expanded={captureOpen} aria-controls="fair-capture-tools" className={`${big} fair-capture-toggle w-full bg-slate-900 text-white`} onClick={()=>setCaptureOpen(open=>!open)}><FiCamera aria-hidden="true"/>{captureOpen?'Ocultar lector':cardPhotos.some(Boolean)?'Repetir / añadir cara':'Leer tarjeta'}<FiChevronDown aria-hidden="true"/></button>}
+            <div id="fair-capture-tools" hidden={compact&&!captureOpen}>
+            <p className="fair-desktop-copy"><strong>¿Te han entregado una tarjeta de visita?</strong> Fotografía, selecciona o pega una o ambas caras con buena luz. El sistema rellenará únicamente los datos que pueda leer y podrás corregirlos antes de enviar.</p>
+            <p id="fair-ocr-notice" className="mt-3 text-sm">Al pulsar Leer tarjeta autorizas el envío de las fotos al servicio externo NVIDIA para extraer los datos. Informa al visitante antes de utilizarlo; también puedes introducir los datos manualmente.</p>
+            {ocrConfigured===true?<div className="mt-3 space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {['Cara delantera','Cara trasera (opcional)'].map((label,side)=><div key={side} className="min-w-0 rounded-xl border border-blue-200 bg-white p-3">
+                {['Cara delantera','Cara trasera (opcional)'].map((label,side)=><details key={side} className={`fair-photo-side ${side===0?'fair-photo-front':'fair-photo-back'} min-w-0 rounded-xl border border-blue-200 bg-white p-3`} open={!compact||side===0||Boolean(cardPhotos[side])||undefined}>
+                  <summary className="fair-photo-summary font-semibold">{side===0?'Cara delantera':'Añadir segunda cara (opcional)'}</summary>
                   <div className="fair-card-heading"><p className="font-semibold">{label}</p><span className="fair-card-state">{cardPhotos[side]?'Foto preparada':'Sin foto'}</span></div>
-                  {cardPhotos[side]?<img src={cardPhotos[side].data} alt={`Vista previa: ${label}`} className="h-36 w-full rounded-lg bg-slate-100 object-contain"/>:<div className="flex h-36 flex-col gap-2 items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-500"><FiCamera size={28} aria-hidden="true"/><span>Fotografía o pega una imagen</span></div>}
-                  <label className={`${big} relative mt-2 flex cursor-pointer items-center justify-center gap-2 border border-slate-300 text-center focus-within:ring-4 focus-within:ring-blue-300 ${working?'opacity-50':''}`}><FiCamera/> {cardPhotos[side]?'Repetir foto':'Añadir foto'}<input aria-label={`Fotografiar ${label}`} type="file" accept="image/*" capture="environment" className="sr-only" onChange={e=>captureCard(e,side)} disabled={working}/></label>
-                  <textarea rows={2} readOnly value="" disabled={working} onPaste={e=>pasteCard(e,side)} aria-label={`Pegar imagen de ${label}`} placeholder="Haz clic aquí y pulsa Ctrl+V" className="mt-2 w-full resize-none rounded-lg border border-dashed border-blue-400 bg-blue-50 p-3 text-center text-sm text-blue-900 focus:ring-2 focus:ring-blue-500"/>
+                  {cardPhotos[side]?<img src={cardPhotos[side].data} alt={`Vista previa: ${label}`} className="h-36 w-full rounded-lg bg-slate-100 object-contain"/>:<div className="fair-photo-placeholder flex h-36 flex-col gap-2 items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-500"><FiCamera size={28} aria-hidden="true"/><span>Fotografía o pega una imagen</span></div>}
+                  <label className={`${big} relative mt-2 flex cursor-pointer items-center justify-center gap-2 border border-slate-300 text-center focus-within:ring-4 focus-within:ring-blue-300 ${working?'opacity-50':''}`}><FiCamera/> {cardPhotos[side]?'Repetir foto':compact?'Hacer foto':'Añadir foto'}<input aria-label={`Fotografiar ${label}`} type="file" accept="image/*" capture="environment" className="sr-only" onChange={e=>captureCard(e,side)} disabled={working}/></label>
+                  <label className={`${big} relative mt-2 flex cursor-pointer items-center justify-center gap-2 border border-slate-300 text-center focus-within:ring-4 focus-within:ring-blue-300`}><FiPlus/> Elegir imagen<input aria-label={`Elegir imagen de ${label}`} type="file" accept="image/*" className="sr-only" onChange={e=>captureCard(e,side)} disabled={working}/></label>
+                  <textarea rows={2} readOnly value="" disabled={working} onPaste={e=>pasteCard(e,side)} aria-label={`Pegar imagen de ${label}`} placeholder={compact?"Pegar foto (mantén pulsado)":"Haz clic aquí y pulsa Ctrl+V"} className="fair-photo-paste mt-2 w-full resize-none rounded-lg border border-dashed border-blue-400 bg-blue-50 p-3 text-center text-sm text-blue-900 focus:ring-2 focus:ring-blue-500"/>
                   {cardPhotos[side]&&<button type="button" disabled={working} className={`${big} mt-2 w-full text-slate-700`} onClick={()=>{setCardPhotos(old=>old.map((photo,index)=>index===side?null:photo));setOcrNotice(null);}}><FiTrash2 className="inline"/> Quitar foto</button>}
-                </div>)}
+                </details>)}
               </div>
-              <button type="button" disabled={working||!allowExternalOcr||!cardPhotos[0]} onClick={readCard} className={`${big} flex w-full items-center justify-center gap-2 bg-slate-900 text-white`}><FiCamera/> {working?workLabel:cardPhotos[1]?'Analizar ambas caras':'Analizar tarjeta'}</button>
+              <button type="button" disabled={working||!cardPhotos.some(Boolean)} aria-describedby="fair-ocr-notice" onClick={readCard} className={`${big} flex w-full items-center justify-center gap-2 bg-slate-900 text-white`}><FiCamera/> {working?workLabel:cardPhotos.filter(Boolean).length===2?'Leer ambas caras':'Leer tarjeta'}</button>
             </div>
-              :<p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">El reconocimiento de fotos no está disponible. Puedes seguir completando el formulario manualmente.</p>}
-            <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-blue-900"><FiShield className="mt-0.5 shrink-0"/>Las fotos se utilizan solo para extraer los datos, con tu autorización, y no se guardan en la ficha de clientes.</p>
+              :<div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{ocrConfigured===null?'Comprobando disponibilidad del lector…':ocrConfigured==='error'?'No se pudo comprobar el lector. Reintenta o completa la ficha manualmente.':'La lectura automática no está configurada en el servidor. Puedes completar la ficha manualmente.'}{ocrConfigured==='error'&&<button type="button" className={`${big} mt-2 border border-amber-300`} onClick={()=>{setOcrConfigured(null);setStatusRetry(v=>v+1);}}>Reintentar comprobación</button>}</div>}
+            <p className="fair-ocr-storage mt-3 flex items-start gap-2 text-xs leading-relaxed text-blue-900"><FiShield className="mt-0.5 shrink-0"/>Stock+ no guarda las fotos en la ficha de clientes. Se envían a NVIDIA únicamente al pulsar el botón de lectura.</p>
+            </div>
+            {compact&&!captureOpen&&<p className="fair-manual-hint">O completa los datos manualmente.</p>}
             {ocrNotice&&<div role={ocrNotice.error?'alert':'status'} className={`mt-3 rounded-xl border p-3 text-sm font-semibold ${ocrNotice.error?'border-amber-300 bg-amber-50 text-amber-950':'border-emerald-300 bg-emerald-50 text-emerald-900'}`}>{ocrNotice.text} {ocrNotice.error&&'Puedes continuar introduciendo los campos manualmente.'}</div>}
           </div>
-          <div className="fair-completion mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-blue-950" aria-live="polite">
+          <div className="fair-desktop-copy fair-completion mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-blue-950" aria-live="polite">
             <p className="font-semibold">Datos recomendados: {completion.complete} de {completion.total}</p>
             <progress className="fair-completion-bar" aria-label="Datos recomendados completados" value={completion.complete} max={completion.total}/>
             <p className="mt-1 text-sm">No es necesario rellenarlo todo. Cuanta más información aporte el cliente, más fácil será crear su ficha en CDI Gest.</p>
             {!!completion.missing.length && <p className="mt-2 text-sm"><strong>Si puedes, pregunta por:</strong> {completion.missing.slice(0,5).join(', ')}{completion.missing.length>5?'…':''}</p>}
             <p className="mt-2 text-sm">Obligatorios: empresa, persona de contacto y un correo o teléfono. Para enviar agradecimiento hace falta correo.</p>
           </div>
-          <div className="mt-4 space-y-3">{FAIR_CLIENT_GROUPS.map((group,index)=><details key={group.id} className="rounded-xl border border-slate-200 bg-white p-4" open={index===0 || undefined}>
+          {compact&&<div className="fair-essential-fields">{FAIR_CLIENT_GROUPS[0].fields.filter(([key])=>['company','contact','email','phone'].includes(key)).map(([key,label,maxLength,inputType])=><label key={key} className="block font-semibold">{key==='company'?'Empresa':key==='contact'?'Persona de contacto':label}{['company','contact'].includes(key)?' *':''}<input className={`${field} mt-1`} type={inputType} aria-required={['company','contact'].includes(key)||undefined} maxLength={maxLength} value={client[key]||''} onChange={e=>updateClient(key,e.target.value)} autoComplete={key==='email'?'email':key==='phone'?'tel':'off'}/></label>)}
+            {client.mobile&&<p className="fair-manual-hint">Móvil: {client.mobile} · editable en Más datos de la ficha.</p>}
+            <p className="fair-manual-hint">Empresa, contacto y al menos un correo o teléfono.</p></div>}
+          <details className="fair-extra-fields mt-4" open={!compact||undefined}><summary className="fair-extra-summary font-semibold">Más datos de la ficha · {completion.complete}/{completion.total} recomendados</summary>
+          <div className="mt-3 space-y-3">{FAIR_CLIENT_GROUPS.map((group,index)=><details key={group.id} className="rounded-xl border border-slate-200 bg-white p-4" open={!compact&&index===0 || undefined}>
             <summary className="cursor-pointer select-none text-lg font-bold text-slate-900">{group.title}<span className="mt-1 block text-sm font-normal text-slate-600">{group.description} · {group.fields.filter(([key])=>String(client[key]||'').trim()).length}/{group.fields.length} campos</span></summary>
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">{group.fields.map(([key,label,maxLength,inputType])=><label key={key} className="block font-semibold">{label}{['company','contact'].includes(key)?' *':''}
-              <input className={`${field} mt-2`} type={inputType} aria-required={['company','contact'].includes(key)||undefined} maxLength={maxLength} value={client[key]||''} onChange={e=>updateClient(key,e.target.value)} autoComplete={key==='email'?'email':key==='phone'?'tel':'off'} />
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">{group.fields.filter(([key])=>!compact||!['company','contact','email','phone'].includes(key)).map(([key,label,maxLength,inputType])=><label key={key} className="block font-semibold">{label}{['company','contact'].includes(key)?' *':''}
+              <input className={`${field} mt-2`} type={inputType} aria-required={['company','contact'].includes(key)||undefined} maxLength={maxLength} disabled={working} value={client[key]||''} onChange={e=>updateClient(key,e.target.value)} autoComplete={key==='email'?'email':key==='phone'?'tel':'off'} />
             </label>)}</div>
-            {group.id==='entrega'&&<button type="button" className={`${big} mt-4 border border-slate-300 bg-slate-50 text-slate-900`} onClick={()=>setClient(old=>({ ...old,
+            {group.id==='entrega'&&<button type="button" className={`${big} mt-4 border border-slate-300 bg-slate-50 text-slate-900`} disabled={working} onClick={()=>setClient(old=>({ ...old,
               shippingAddress:old.shippingAddress||old.address, shippingPostalCode:old.shippingPostalCode||old.postalCode,
               shippingCity:old.shippingCity||old.city,shippingProvince:old.shippingProvince||old.province,
               shippingCountry:old.shippingCountry||old.country,
             }))}>Usar los datos de dirección fiscal como entrega</button>}
           </details>)}</div>
-          <label className="mt-4 block font-semibold">Observaciones adicionales del cliente<textarea rows={3} className={`${field} mt-2`} value={client.notes} onChange={e=>updateClient('notes',e.target.value)} maxLength={1500}/></label>
-          <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
+          <label className="mt-4 block font-semibold">Observaciones adicionales del cliente<textarea rows={3} className={`${field} mt-2`} value={client.notes} disabled={working} onChange={e=>updateClient('notes',e.target.value)} maxLength={1500}/></label></details>
+          <div className="fair-privacy mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
             <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 h-6 w-6 flex-shrink-0" checked={privacy} onChange={e=>setPrivacy(e.target.checked)}/><span>Confirmo que la persona facilitó estos datos para gestionar el contacto o pedido solicitado.</span></label>
           </div>
         </>}
-          <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
-            <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 h-6 w-6 flex-shrink-0" checked={sendThankYou} disabled={!validClientEmail||working} onChange={e=>setThankYou(e.target.checked)}/><span><b>Enviar correo de agradecimiento al cliente</b><span className="block text-sm text-slate-600">Agradecimiento por visitarnos en la feria, sin publicidad ni registro automático en el ERP.</span></span></label>
-            {!validClientEmail&&<p className="text-sm text-slate-600">Sin correo válido no se enviará el agradecimiento. Si el cliente facilita su correo, podrás activarlo automáticamente.</p>}
+          <div className="fair-mail-settings mt-4 space-y-3 rounded-xl bg-slate-50 p-4" hidden={mobileClientPending}>
+            <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 h-6 w-6 flex-shrink-0" checked={sendThankYou} disabled={!validClientEmail||working} onChange={e=>setThankYou(e.target.checked)}/><span><b>{compact?'Enviar agradecimiento':'Enviar correo de agradecimiento al cliente'}</b><span className="fair-desktop-copy block text-sm text-slate-600">Agradecimiento por visitarnos en la feria, sin publicidad ni registro automático en el ERP.</span></span></label>
+            {!validClientEmail&&<p className="text-sm text-slate-600">{compact?'Sin correo válido: solo notificación interna.':'Sin correo válido no se enviará el agradecimiento. Si el cliente facilita su correo, podrás activarlo automáticamente.'}</p>}
             {sendThankYou&&<label className="block font-semibold">Idioma del agradecimiento
               <select className={`${field} mt-2`} value={language} onChange={e=>setLanguage(e.target.value)}>
                 <option value="es">Español</option><option value="en">English</option><option value="fr">Français</option>
               </select></label>}
           </div>
       </section>
-      {type==='CONTACTO'&&<section className={`${panel} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}><div><h3 className="font-bold">¿También quiere realizar un pedido?</h3><p className="text-sm text-slate-600">No tendrás que volver a rellenar el cliente.</p></div><button className={`${big} bg-blue-700 text-white`} disabled={working} onClick={()=>{setType('PEDIDO');invalidateAvailability();}}>Añadir pedido <FiPlus className="inline"/></button></section>}
-      {type==='PEDIDO'&&<section className={`${panel} fair-order`}>
-        <div className="fair-order-heading"><h2 className="text-xl font-bold">3. Artículos solicitados</h2><span className="text-sm font-semibold">{lines.length}/25 artículos</span></div>
+      {!compact&&type==='CONTACTO'&&<section className={`${panel} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}><div><h3 className="font-bold">¿También quiere realizar un pedido?</h3><p className="text-sm text-slate-600">No tendrás que volver a rellenar el cliente.</p></div><button className={`${big} bg-blue-700 text-white`} disabled={working} onClick={()=>{setType('PEDIDO');invalidateAvailability();}}>Añadir pedido <FiPlus className="inline"/></button></section>}
+      {type==='PEDIDO'&&<section className={`${panel} fair-order`} hidden={compact&&!mobileOrder}>
+        {compact&&<div className="fair-order-customer"><button type="button" className="fair-back-button" onClick={goToCustomer}><FiArrowLeft aria-hidden="true"/> Volver al cliente</button><strong>{client.company}</strong><span>{fair}</span></div>}
+        <div className="fair-order-heading"><h2 ref={mobileOrder?mobileHeading:null} tabIndex={-1} className="fair-step-heading text-xl font-bold">{compact?'02 · Artículos':'3. Artículos solicitados'}</h2><span className="text-sm font-semibold">{lines.length}/25 artículos</span></div>
         <div className="fair-stock-panel mt-3">
           <div className="min-w-0"><h3 className="font-bold flex items-center gap-2"><FiPackage aria-hidden="true"/> Existencias</h3><p className="text-sm">Consulta opcional · almacén 00. Puedes enviar sin stock.</p></div>
           <button type="button" disabled={checking||working||!quantitiesReady} onClick={check} className={`${big} fair-stock-button bg-blue-700 text-white`}><FiRefreshCw aria-hidden="true"/>{checking?'Consultando…':availability?'Actualizar stock':'Consultar stock'}</button>
@@ -411,13 +473,17 @@ export default function FeriasPage() {
         <details className="mt-4"><summary className="cursor-pointer font-semibold">Entrega y observaciones (opcional)</summary><label className="mt-5 block font-semibold">Dirección de entrega (si es distinta de la del cliente)<textarea className={`${field} mt-2`} rows={2} value={deliveryAddress} onChange={e=>setDeliveryAddress(e.target.value)} /></label>
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2"><label className="font-semibold">Entrega solicitada<input className={`${field} mt-2`} value={delivery} onChange={e=>setDelivery(e.target.value)} placeholder="Ej. Lo antes posible"/></label><label className="font-semibold">Notas del pedido<textarea rows={2} className={`${field} mt-2`} value={notes} onChange={e=>setNotes(e.target.value)}/></label></div></details>
       </section>}
-      <div ref={messageRef} role="alert">{message&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 font-semibold text-amber-950">{message}</div>}</div>
-      <section className={panel}>
-        <h2 className="mb-2 text-xl font-bold">{type==='CONTACTO'?'3':'4'}. Revisar y enviar</h2>
+      <div ref={messageRef} role="alert" className="fair-form-message">{message&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 font-semibold text-amber-950">{message}</div>}</div>
+      <section className={`${panel} fair-final-section`} hidden={mobileClientPending}>
+        <h2 className="fair-desktop-copy mb-2 text-xl font-bold">{type==='CONTACTO'?'3':'4'}. Revisar y enviar</h2>
         {type==='CONTACTO'&&<details className="mb-3"><summary className="cursor-pointer font-semibold">Observaciones de la visita (opcional)</summary><textarea aria-label="Observaciones de la visita" className={`${field} mt-2`} rows={2} maxLength={1500} value={notes} onChange={e=>setNotes(e.target.value)}/></details>}
-        <p className="mb-4">La información llegará a <b>pedidos@cjmgroup.es</b>{sendThankYou?` y se enviará un agradecimiento a ${client.email}`:""}. No se crea un pedido en el ERP.</p>
-        <button disabled={working||!registrarName||(kind==='NUEVO'&&!hasAssignedRepresentative)||type==='PEDIDO'&&!lines.length} onClick={submit} className={`${big} flex w-full items-center justify-center gap-2 bg-emerald-700 text-white`}><FiMail size={22}/>{working?workLabel:type==='PEDIDO'?'Enviar solicitud de pedido':'Registrar contacto y enviar correo'}</button>
+        <p className="fair-desktop-copy mb-4">{mailTestRecipient?<>Modo prueba: los correos se dirigirán a <b>{mailTestRecipient}</b>.</>:<>La información llegará a <b>pedidos@cjmgroup.es</b>{sendThankYou?` y se enviará un agradecimiento a ${client.email}`:""}.</>} No se crea un pedido en el ERP.</p>
+        <button type="button" hidden={compact} disabled={working||!registrarName||(kind==='NUEVO'&&!hasAssignedRepresentative)||type==='PEDIDO'&&!lines.length} onClick={submit} className={`${big} flex w-full items-center justify-center gap-2 bg-emerald-700 text-white`}><FiMail size={22}/>{working?workLabel:type==='PEDIDO'?'Enviar solicitud de pedido':'Registrar contacto y enviar correo'}</button>
       </section>
+      {compact&&<div className="fair-mobile-actions" aria-label="Acciones de la solicitud">
+        <p className="fair-action-summary" aria-live="polite">{working?workLabel:mobileClientPending?'Selecciona o registra un cliente':mailTestRecipient?'Modo prueba · '+mailTestRecipient:mobileOrder?`${lines.length} artículos · Stock opcional`:sendThankYou?'Correo interno + agradecimiento':'Correo interno · sin reserva'}</p>
+        {mobileClientPending?(type==='PEDIDO'?<button type="button" className="fair-secondary-action" onClick={cancelMobileOrder}>Cancelar pedido · solo contacto</button>:null):mobileOrder?<button type="button" className={`${big} fair-primary-action`} disabled={working||!quantitiesReady} onClick={submit}><FiMail aria-hidden="true"/> Enviar solicitud</button>:type==='PEDIDO'?<><button type="button" className={`${big} fair-primary-action`} onClick={startMobileOrder}>Continuar pedido</button><button type="button" className="fair-secondary-action" onClick={cancelMobileOrder}>Cancelar pedido · solo contacto</button></>:<><button type="button" className={`${big} fair-primary-action`} disabled={working||!registrarName||(kind==='NUEVO'&&!hasAssignedRepresentative)} onClick={submit}><FiMail aria-hidden="true"/> Enviar contacto</button><button type="button" className="fair-secondary-action" disabled={working} onClick={startMobileOrder}><FiPlus aria-hidden="true"/> Añadir pedido</button></>}
+      </div>}
     </fieldset>}
   </div>;
 }

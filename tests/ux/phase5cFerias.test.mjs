@@ -5,14 +5,15 @@ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
 const page=read('src/pages/FeriasPage.jsx');
 const css=read('src/styles/phase5c-modules.css');
 test('captura conserva cámara, portapapeles, autorización y lectura de ambas caras',()=>{
- for(const fragment of ['capture="environment"','onPaste={e=>pasteCard(e,side)}','!allowExternalOcr||!cardPhotos[0]','{images}','mergeDetectedClientFields(old,data.fields)','Foto preparada','Sin foto']) assert.ok(page.includes(fragment),fragment);
+ for(const fragment of ['capture="environment"','onPaste={e=>pasteCard(e,side)}','aria-describedby="fair-ocr-notice"','allowExternalOcr:true','!cardPhotos.some(Boolean)','{images}','reconcileCardReading(client,data.fields,previousAuto.current)','Foto preparada','Sin foto']) assert.ok(page.includes(fragment),fragment);
 });
 test('estados de trabajo distinguen preparación, lectura y envío',()=>{
  for(const label of ['Preparando imagen…','Leyendo tarjeta…','Guardando y enviando…']) assert.ok(page.includes(`setWorkLabel('${label}')`));
  assert.ok(page.includes('aria-busy={working}'));
 });
 test('seleccionar nuevamente el tipo de cliente no borra el formulario',()=>{
- for(const kind of ['NUEVO','EXISTENTE']) assert.ok(page.includes(`if(kind==='${kind}')return;clearCard()`));
+ assert.match(page,/if\(kind===next\)\{if\(openCapture\)setCaptureOpen\(true\);return;\}/);
+ for(const kind of ['NUEVO','EXISTENTE']) assert.ok(page.includes(`selectClientKind('${kind}')`));
  assert.ok(page.includes("if(type==='CONTACTO')return;productSearchVersion.current++;setType('CONTACTO')"));
 });
 test('comprobación de disponibilidad invalida las respuestas anteriores a una edición',()=>{
