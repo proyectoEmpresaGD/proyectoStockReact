@@ -195,6 +195,29 @@ export class ClienteModel {
         }
     }
 
+    static async searchForFair({ query, limit = 12, codrepres, codclien }) {
+        if (hasEmptyCodrepresFilter(codrepres) || hasEmptyCodclienFilter(codclien)) return [];
+        const terms = String(query ?? '').split(/\s+/).map(normalizeClientSearchTerm).filter(Boolean).slice(0, 8);
+        if (!terms.length) return [];
+        const { queryText: whereSql, params } = buildClientWhere({ codrepres, codclien });
+        const search = buildNormalizedClientSearch("concat_ws(' ', c.codclien, c.razclien, to_jsonb(c)->>'nomcomer', to_jsonb(c)->>'nomclien', c.nif, c.email, c.tlfno, c.localidad, c.codpais)");
+        params.push(terms, normalizeClientSearchTerm(query), Math.min(20, Math.max(1, Number(limit) || 12)));
+        const n = params.length;
+        const { rows } = await pool.query(`SELECT c.* FROM clientes c ${whereSql}
+          AND (
+            ${buildNormalizedClientSearch('c.razclien')} LIKE ('%' || $${n-1} || '%')
+            OR ${buildNormalizedClientSearch('c.codclien::text')} LIKE ('%' || $${n-1} || '%')
+            OR NOT EXISTS (SELECT 1 FROM unnest($${n-2}::text[]) AS w(term) WHERE strpos(${search}, w.term)=0)
+          )
+          ORDER BY CASE WHEN ${buildNormalizedClientSearch('c.codclien::text')} = $${n-1} THEN 0
+                        WHEN ${buildNormalizedClientSearch('c.razclien')} = $${n-1} THEN 1
+                        WHEN ${buildNormalizedClientSearch('c.codclien::text')} LIKE ($${n-1} || '%') THEN 2
+                        WHEN ${buildNormalizedClientSearch('c.razclien')} LIKE ($${n-1} || '%') THEN 3
+                        WHEN ${buildNormalizedClientSearch('c.razclien')} LIKE ('%' || $${n-1} || '%') THEN 4 ELSE 5 END,
+                   c.razclien, c.codclien LIMIT $${n}`, params);
+        return rows;
+    }
+
     static async getCount({ codpais, codprovi, query, status, codrepres, codclien }) {
         if (hasEmptyCodrepresFilter(codrepres) || hasEmptyCodclienFilter(codclien)) {
             return 0;
@@ -369,7 +392,7 @@ export class ClienteModel {
         }
     }
 
-    static async userCanAccessClient({ targetCodclien, codrepres, codclien }) {
+    static async userCanAccessClient({ targetCodclien, codrepres, codclien, client = pool }) {
         if (codrepres === undefined && codclien === undefined) {
             return true;
         }
@@ -389,7 +412,7 @@ export class ClienteModel {
         queryText = addCodrepresFilter({ queryText, params, codrepres });
         queryText += ' LIMIT 1';
 
-        const { rows } = await pool.query(queryText, params);
+        const { rows } = await client.query(queryText, params);
         return rows.length > 0;
     }
 
@@ -429,8 +452,8 @@ export class ClienteModel {
         }
     }
 
-    static async getById({ codclien }) {
-        const { rows } = await pool.query(
+    static async getById({ codclien, client = pool }) {
+        const { rows } = await client.query(
             `
                 SELECT * 
                 FROM clientes

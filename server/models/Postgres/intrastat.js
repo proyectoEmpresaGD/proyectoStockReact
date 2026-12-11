@@ -1,13 +1,80 @@
 
 
 import pool from '../../db/pool.js';
-import { getPortesForInvoice } from '../../services/portesFacturacion.js';
+import { getPortesForInvoice, getPortesProductCodes } from '../../services/portesFacturacion.js';
 
 export class IntrastatModel {
 
     static normalize(value) {
         if (!value) return '';
         return String(value).trim().toUpperCase();
+    }
+
+    static async getLineasPorAlbaranesIntrastat(tipo, referencias) {
+        if (!referencias.length) return [];
+
+        const venta = tipo === 'ventas';
+        const documento = venta ? 'venta' : 'compra';
+        const tercero = venta ? 'codclien' : 'codprove';
+
+        const query = `
+            SELECT
+                i.id,
+                a.codseralb${documento}::text AS serie_albaran,
+                a.nalb${documento}::text AS numero_albaran,
+                l.linea::text AS linea,
+                NULLIF(TRIM(l.codserfac${documento}::text), '') AS serie_factura,
+                NULLIF(TRIM(l.nfac${documento}::text), '') AS numero_factura,
+                TO_CHAR(f.fecha_contable, 'YYYY-MM-DD') AS fecha_contable,
+                CASE
+                    WHEN NULLIF(TRIM(l.codserfac${documento}::text), '') IS NULL
+                      OR NULLIF(TRIM(l.nfac${documento}::text), '') IS NULL
+                        THEN 'Albarán sin factura vinculada en la línea'
+                    WHEN f.total <> 1 OR f.en_canal <> 1
+                        THEN 'Factura ausente o ambigua en Neon'
+                    ELSE ''
+                END AS estado_factura,
+                p.codintrastat
+            FROM jsonb_to_recordset($1::jsonb) AS i(
+                id integer, canal text, serie text, numero text, fecha date,
+                tercero text, producto text, cantidad numeric, importe numeric
+            )
+            JOIN alb${documento} a
+              ON a.nalb${documento}::text = i.numero
+             AND UPPER(TRIM(COALESCE(a.codseralb${documento}::text, ''))) = i.serie
+             AND TRIM(a.canal::text) = i.canal
+             AND a.${tercero}::text = i.tercero
+             AND a.fecha::date = i.fecha
+             AND a.ejercicio::text = TO_CHAR(i.fecha, 'YYYY')
+            JOIN alb${documento}_linea l
+              ON l.canal = a.canal
+             AND l.ejercicio = a.ejercicio
+             AND l.codseralb${documento} IS NOT DISTINCT FROM a.codseralb${documento}
+             AND l.nalb${documento} = a.nalb${documento}
+             AND UPPER(TRIM(l.codprodu::text)) = i.producto
+             AND ABS(l.cantidad::numeric - i.cantidad) < 0.00001
+             AND ROUND(l.impbruto::numeric, 2) = ROUND(i.importe, 2)
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*) AS total,
+                    COUNT(*) FILTER (WHERE f.canal = a.canal) AS en_canal,
+                    MIN(f.fecconta) AS fecha_contable
+                FROM fac${documento} f
+                WHERE UPPER(TRIM(f.codserfac${documento}::text)) = UPPER(TRIM(l.codserfac${documento}::text))
+                  AND TRIM(f.nfac${documento}::text) = TRIM(l.nfac${documento}::text)
+            ) f ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT CASE WHEN COUNT(DISTINCT codigo) = 1 THEN MIN(codigo) END AS codintrastat
+                FROM (
+                    SELECT REGEXP_REPLACE(pr.codintrastat::text, '[[:space:]]', '', 'g') AS codigo
+                    FROM productos pr
+                    WHERE pr.codprodu = l.codprodu
+                ) codigos
+                WHERE codigo ~ '^[0-9]{8}$'
+            ) p ON TRUE
+            ORDER BY i.id, l.linea
+        `;
+        const { rows } = await pool.query(query, [JSON.stringify(referencias)]);
+        return rows;
     }
 
     static async getClienteByNif({ nif }) {
@@ -167,14 +234,15 @@ export class IntrastatModel {
         const query = `
             SELECT impbase
             FROM facventa
-            WHERE codserfacventa = $1
-            AND nfacventa = $2
+            WHERE UPPER(TRIM(codserfacventa)) = $1
+            AND TRIM(nfacventa) = $2
+            ORDER BY ejercicio DESC NULLS LAST
             LIMIT 1
         `;
 
         const { rows } = await pool.query(query, [
-            codserfacventa,
-            nfacventa
+            this.normalize(codserfacventa),
+            String(nfacventa).trim()
         ]);
 
         return Number(rows[0]?.impbase || 0);
@@ -230,6 +298,7 @@ export class IntrastatModel {
             SELECT
                 a.codserfacventa,
                 a.nfacventa,
+                a.codseralbventa,
                 a.nalbventa,
                 a.fecha AS fecha_albaran,
 
@@ -591,12 +660,16 @@ export class IntrastatModel {
         const codigosPermitidosIndex = valores.length;
 
         const query = `
-        SELECT DISTINCT
+        SELECT
             a.codserfacventa,
-            a.nfacventa
+            a.nfacventa,
+            STRING_AGG(DISTINCT COALESCE(NULLIF(TRIM(l.codiva::text), ''), 'Sin IVA'), ', ') AS codigos_iva
         FROM albventa a
         JOIN albventa_linea l
             ON l.nalbventa = a.nalbventa
+           AND l.canal = a.canal
+           AND l.ejercicio = a.ejercicio
+           AND l.codseralbventa IS NOT DISTINCT FROM a.codseralbventa
         WHERE (${condiciones})
           AND TRIM(COALESCE(l.codserfacventa, '')) = TRIM(a.codserfacventa)
           AND TRIM(COALESCE(l.nfacventa, '')) = TRIM(a.nfacventa)
@@ -610,6 +683,7 @@ export class IntrastatModel {
                 OR TRIM(CAST(l.codiva AS text)) = ''
                 OR LPAD(TRIM(CAST(l.codiva AS text)), 2, '0') <> ALL($${codigosPermitidosIndex}::text[])
           )
+        GROUP BY a.codserfacventa, a.nfacventa
         ORDER BY
             a.codserfacventa,
             a.nfacventa
@@ -730,6 +804,9 @@ export class IntrastatModel {
             String(f.nfacventa).trim()
         ]);
 
+        valores.push(getPortesProductCodes());
+        const portesParam = valores.length;
+
         const query = `
             SELECT 
                 l.codserfacventa,
@@ -741,6 +818,7 @@ export class IntrastatModel {
             WHERE (${condiciones})
             AND TRIM(COALESCE(l.codprodu, '')) <> ''
             AND COALESCE(l.impbruto, 0) > 0
+            AND UPPER(TRIM(l.codprodu)) <> ALL($${portesParam}::text[])
             ORDER BY l.nalbventa, l.linea
         `;
 
@@ -1021,15 +1099,15 @@ export class IntrastatModel {
         const query = `
         SELECT impportes, portes
         FROM faccompra
-        WHERE codserfaccompra = $1
-        AND nfaccompra = $2
+        WHERE UPPER(TRIM(codserfaccompra)) = $1
+        AND TRIM(nfaccompra) = $2
         ORDER BY ejercicio DESC NULLS LAST
         LIMIT 1
     `;
 
         const { rows } = await pool.query(query, [
-            codserfaccompra,
-            String(nfaccompra),
+            this.normalize(codserfaccompra),
+            String(nfaccompra).trim(),
         ]);
 
         const tipoPortes = this.normalize(rows[0]?.portes);
@@ -1488,12 +1566,16 @@ export class IntrastatModel {
         const codigosPermitidosIndex = valores.length;
 
         const query = `
-        SELECT DISTINCT
+        SELECT
             a.codserfaccompra,
-            a.nfaccompra
+            a.nfaccompra,
+            STRING_AGG(DISTINCT COALESCE(NULLIF(TRIM(l.codiva::text), ''), 'Sin IVA'), ', ') AS codigos_iva
         FROM albcompra a
         JOIN albcompra_linea l
             ON l.nalbcompra = a.nalbcompra
+           AND l.canal = a.canal
+           AND l.ejercicio = a.ejercicio
+           AND l.codseralbcompra IS NOT DISTINCT FROM a.codseralbcompra
         WHERE (${condiciones})
           AND TRIM(COALESCE(CAST(l.codserfaccompra AS text), '')) = TRIM(CAST(a.codserfaccompra AS text))
           AND TRIM(COALESCE(CAST(l.nfaccompra AS text), '')) = TRIM(CAST(a.nfaccompra AS text))
@@ -1503,6 +1585,7 @@ export class IntrastatModel {
                 OR TRIM(CAST(l.codiva AS text)) = ''
                 OR LPAD(TRIM(CAST(l.codiva AS text)), 2, '0') <> ALL($${codigosPermitidosIndex}::text[])
           )
+        GROUP BY a.codserfaccompra, a.nfaccompra
         ORDER BY
             a.codserfaccompra,
             a.nfaccompra

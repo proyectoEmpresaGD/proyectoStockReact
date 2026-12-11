@@ -37,9 +37,9 @@ test('El lector comprueba límites antes de iniciar un worker', async () => {
     await assert.rejects(run('x', { timeoutMs: 0 }), /Configuración/);
 });
 
-test('El controlador conserva por defecto el camino de lectura anterior', () => {
-    const src = readFileSync(new URL('../../server/controllers/intrastat.js', import.meta.url), 'utf8');
-    assert.match(src, /process\.env\.INTRASTAT_PARSER_MODE === 'isolated'/);
-    assert.match(src, /XLSX\.read\(req\.file\.buffer, \{ type: 'buffer' \}\)/);
-    assert.match(src, /XLSX\.utils\.sheet_to_json\(sheet, \{ defval: '', raw: false \}\)/);
+test('El controlador usa el lector compartido directamente por defecto y permite aislarlo', () => {
+    const controller = readFileSync(new URL('../../server/controllers/intrastat.js', import.meta.url), 'utf8');
+    const worker = readFileSync(new URL('../../server/utils/intrastatParseWorker.mjs', import.meta.url), 'utf8');
+    assert.match(controller, /process\.env\.INTRASTAT_PARSER_MODE === 'isolated'\s*\? await parseIntrastatRowsIsolated\(req\.file\.buffer, isCsv\)\s*: readIntrastatInput\(req\.file\.buffer, isCsv\)/);
+    assert.match(worker, /readIntrastatInput\(Buffer\.from\(workerData\.bytes\), workerData\.isCsv\)/);
 });

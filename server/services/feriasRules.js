@@ -19,7 +19,7 @@ export function normalizeFairSubmission(input = {}) {
   // Registrar la visita de un cliente existente sin pedido también es un contacto legítimo.
   const source = input.client && typeof input.client === 'object' && !Array.isArray(input.client) ? input.client : {};
   const client = Object.fromEntries(FAIR_CLIENT_FIELDS.map(([key,,max,type]) => {
-    const value = clean(source[key], max);
+    const value = clean(kind === 'EXISTENTE' && !['contact','email','phone','mobile'].includes(key) ? '' : source[key], max);
     if (type === 'email' && value && !EMAIL.test(value)) throw fault(`Revisa el formato de ${FAIR_CLIENT_FIELD_LABELS[key]}.`);
     return [key, type === 'email' ? value.toLowerCase() : value];
   }));
@@ -31,9 +31,9 @@ export function normalizeFairSubmission(input = {}) {
     if (!client.email && !client.phone && !client.mobile)
       throw fault('Indica al menos un medio de contacto: correo, teléfono o móvil.');
   } else if (!client.code) throw fault('Selecciona un cliente existente del buscador.');
-  const thankYou = kind === 'NUEVO' && input.thankYou === true;
+  const thankYou = input.thankYou === true;
   const language = ['es','en','fr'].includes(input.language) ? input.language : 'es';
-  if (thankYou && !EMAIL.test(client.email))
+  if (kind === 'NUEVO' && thankYou && !EMAIL.test(client.email))
     throw fault('Para enviar el agradecimiento hace falta un correo válido. Si no lo tienes, desmarca la opción de agradecimiento.');
   if (kind === 'NUEVO' && !input.privacyConfirmed)
     throw fault('Confirma que los datos fueron facilitados para este contacto comercial.');
@@ -60,6 +60,14 @@ export function normalizeFairSubmission(input = {}) {
     observations: clean(input.observations, 1500), deliveryAddress: clean(input.deliveryAddress, 300),
     requestedDelivery: clean(input.requestedDelivery, 80) };
 }
+export function validateFairProductLines(lines, products) {
+  const byCode = new Map(products.map(p => [p.code, p]));
+  return lines.map(line => {
+    const product = byCode.get(line.code);
+    if (!product || product.obsolete === 'S') throw fault(`Referencia no disponible en el catálogo: ${line.code}`);
+    return { ...line, description: product.description, available: null };
+  });
+}
 export function assertAvailability(lines, inventory) {
   const totals = new Map();
   for(const line of lines) totals.set(line.code,(totals.get(line.code)||0)+line.quantity);
@@ -83,67 +91,70 @@ export function assertAvailability(lines, inventory) {
   return checks;
 }
 export const newKey = () => randomUUID();
-// Cabecera y pie corporativos compartidos por los dos tipos de correo.
-// La imagen se adjunta inline con CID; así Outlook no necesita cargar una URL externa.
-export const FAIR_LOGO_CID = 'cjm-ferias-logo@cjmw.eu';
+// Identidad corporativa: imágenes HTTPS del comunicado de CJM Group.
+export const FAIR_LOGO_CID = 'cjm-ferias-logo@cjmw.eu'; // compatibilidad con consumidores anteriores
+const FAIR_BRAND_FOOTER = `<tr><td align="center" bgcolor="#ffffff" style="padding:18px 12px;border-top:1px solid #dedbd4;"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;"><tr><td align="center" valign="middle" width="25%" style="padding:8px 4px;"><a href="https://www.cjmw.eu/#/arenaHome" target="_blank" style="color:#403830;text-decoration:none;"><img src="https://bassari.eu/ImagenesTelasCjmw/ICONOS/01_LOGOTIPOS/LOGOS%20MARCAS/logoArena.png" alt="Arena" width="90" style="display:block;width:90px;max-width:100%;height:auto;margin:0 auto;border:0;"/><span style="display:block;font-size:11px;line-height:18px;">Arena</span></a></td><td align="center" valign="middle" width="25%" style="padding:8px 4px;"><a href="https://www.cjmw.eu/#/bassariHome" target="_blank" style="color:#403830;text-decoration:none;"><img src="https://bassari.eu/ImagenesTelasCjmw/ICONOS/01_LOGOTIPOS/LOGOS%20MARCAS/LOGO%20BASSARI%20negro.png" alt="Bassari" width="90" style="display:block;width:90px;max-width:100%;height:auto;margin:0 auto;border:0;"/><span style="display:block;font-size:11px;line-height:18px;">Bassari</span></a></td><td align="center" valign="middle" width="25%" style="padding:8px 4px;"><a href="https://www.cjmw.eu/#/flamencoHome" target="_blank" style="color:#403830;text-decoration:none;"><img src="https://bassari.eu/ImagenesTelasCjmw/ICONOS/01_LOGOTIPOS/LOGOS%20MARCAS/logoFlamenco.png" alt="Flamenco" width="90" style="display:block;width:90px;max-width:100%;height:auto;margin:0 auto;border:0;"/><span style="display:block;font-size:11px;line-height:18px;">Flamenco</span></a></td><td align="center" valign="middle" width="25%" style="padding:8px 4px;"><a href="https://www.cjmw.eu/#/harbourHome" target="_blank" style="color:#403830;text-decoration:none;"><img src="https://bassari.eu/ImagenesTelasCjmw/ICONOS/01_LOGOTIPOS/LOGOS%20MARCAS/logoHarbour.png" alt="Harbour" width="90" style="display:block;width:90px;max-width:100%;height:auto;margin:0 auto;border:0;"/><span style="display:block;font-size:11px;line-height:18px;">Harbour</span></a></td></tr></table></td></tr>`;
 function brandedEmail({title,subtitle,body,internal=false,language='es'}) {
   const h=escapeHtml;
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/></head><body style="margin:0;padding:0;background:#f1f4f6;font-family:Arial,Helvetica,sans-serif;color:#23303d;">
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f1f4f6;"><tr><td align="center" style="padding:24px 12px;">
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:640px;background:#ffffff;border:1px solid #e5e9ef;border-radius:12px;overflow:hidden;">
-  <tr><td style="padding:26px 30px 18px 30px;border-bottom:1px solid #e5e9ef;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="middle" style="width:120px;">
-  <img src="cid:${FAIR_LOGO_CID}" alt="CJM" width="104" style="width:104px;max-width:100%;height:auto;display:block;border:0"/>
-  </td><td valign="middle" align="right" style="font-size:11px;letter-spacing:2px;color:#64748b;font-weight:bold;">CJM GROUP<br/><span style="font-size:10px;letter-spacing:1px;font-weight:normal;">${internal?'GESTIÓN DE FERIAS':'TEXTILE COLLECTIONS'}</span></td></tr></table>
-  </td></tr><tr><td style="padding:28px 30px 30px 30px;">
-  <div style="font-size:12px;font-weight:bold;letter-spacing:1.5px;color:#64748b;text-transform:uppercase;">${h(subtitle)}</div>
-  <h1 style="font-size:25px;line-height:1.25;margin:12px 0 24px 0;font-weight:bold;color:#142a39;">${h(title)}</h1>
+  const lang=internal || !['es','en','fr'].includes(language) ? 'es' : language;
+  const footer={es:'Gracias por tu interés en nuestras colecciones.',en:'Thank you for your interest in our collections.',fr:'Merci de l’intérêt que vous portez à nos collections.'};
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${h(title)}</title></head><body style="margin:0;padding:0;background:#f3f1ed;font-family:Arial,Helvetica,sans-serif;color:#292925;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f3f1ed;"><tr><td align="center" style="padding:20px 10px;">
+  <!--[if mso]><table role="presentation" width="620" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:620px;background:#ffffff;border:1px solid #dedbd4;">
+  <tr><td align="center" style="padding:26px 20px 22px;border-top:4px solid #302e29;border-bottom:1px solid #dedbd4;">
+  <a href="https://www.cjmw.eu/" target="_blank" style="display:inline-block;"><img src="https://bassari.eu/ImagenesTelasCjmw/ICONOS/01_LOGOTIPOS/LOGOS%20MARCAS/logoCJM_group.png" alt="CJM Group" width="145" style="width:145px;max-width:100%;height:auto;display:block;margin:0 auto;border:0;"/></a>
+  <p style="font-size:11px;letter-spacing:2px;color:#625b50;margin:12px 0 0;">${internal?'CJM GROUP · STOCK+':'CJM GROUP · TEXTILE COLLECTIONS'}</p>
+  </td></tr><tr><td style="padding:26px 20px 30px;">
+  <p style="font-size:11px;font-weight:bold;letter-spacing:1.6px;color:#685d4c;text-transform:uppercase;margin:0 0 10px;">${h(subtitle)}</p>
+  <h1 style="font-family:Georgia,'Times New Roman',serif;font-size:${internal?'27':'32'}px;line-height:1.23;margin:0 0 24px;font-weight:normal;color:#292925;overflow-wrap:anywhere;word-break:break-word;">${h(title)}</h1>
   ${body}
-  </td></tr><tr><td style="padding:20px 30px;background:#f8fafc;border-top:1px solid #e5e9ef;font-size:12px;color:#64748b;line-height:1.6;">
-  <strong style="color:#23303d;">CJM GROUP</strong> · <a href="mailto:info@cjmw.eu" style="color:#305978;">info@cjmw.eu</a><br/>
-  ${internal?'Comunicación interna para gestión comercial y administrativa.':language==='en'?'Thank you for your interest in our collections.':language==='fr'?'Merci de l’intérêt que vous portez à nos collections.':'Gracias por tu interés en nuestras colecciones.'}
-  </td></tr></table></td></tr></table></body></html>`;
+  </td></tr>${FAIR_BRAND_FOOTER}<tr><td align="center" style="padding:24px 20px;background:#f6f4f0;border-top:1px solid #dedbd4;font-size:12px;color:#625b50;line-height:1.7;">
+  <strong style="color:#292925;letter-spacing:1px;">CJM GROUP</strong><br/>
+  ${internal?'Comunicación interna para gestión comercial y administrativa.':footer[lang]}<br/>
+  <a href="mailto:info@cjmw.eu" style="color:#4b453c;text-decoration:underline;">info@cjmw.eu</a> &nbsp;·&nbsp; <a href="https://www.cjmw.eu/" style="color:#4b453c;text-decoration:underline;">www.cjmw.eu</a>
+  </td></tr></table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>`;
 }
-function displayPair(k,v){return `<tr><th align="left" valign="top" style="padding:9px 12px 9px 0;border-bottom:1px solid #edf1f5;font-size:13px;color:#64748b;min-width:130px;">${escapeHtml(k)}</th><td valign="top" style="padding:9px 0;border-bottom:1px solid #edf1f5;font-size:14px;word-break:break-word;">${escapeHtml(v)}</td></tr>`;}
-function sectionTitle(value){return `<h2 style="font-size:15px;color:#17354a;margin:24px 0 9px 0;">${escapeHtml(value)}</h2>`;}
+function displayPair(k,v){return `<tr><th scope="row" width="40%" align="left" valign="top" style="padding:10px 10px 10px 0;border-bottom:1px solid #e8e4de;font-size:12px;line-height:1.5;color:#625b50;overflow-wrap:anywhere;word-break:break-word;">${escapeHtml(k)}</th><td valign="top" style="padding:10px 0;border-bottom:1px solid #e8e4de;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;">${escapeHtml(v)}</td></tr>`;}
+function sectionTitle(value){return `<h2 style="font-size:15px;line-height:1.4;color:#292925;margin:26px 0 8px;padding-bottom:8px;border-bottom:2px solid #aaa08e;">${escapeHtml(value)}</h2>`;}
 export function mailHtml(record, internal = true) {
   const c = record.client || {};
   const h = escapeHtml;
   if (!internal) {
     const copy = {
-      es: ['Gracias por visitarnos en','Estimado/a','Ha sido un placer conocerte y recibir tu visita en nuestro espacio durante la feria. Esperamos que hayas disfrutado descubriendo las colecciones de CJM Group.','Estamos a tu disposición para cualquier información o consulta.','Un cordial saludo,','Equipo CJM Group'],
-      en: ['Thank you for visiting us at','Dear','It was a pleasure meeting you at the fair and introducing you to the CJM Group fabric collections.','Please do not hesitate to contact us if you need any further information.','Kind regards,','The CJM Group Team'],
-      fr: ['Merci de votre visite à','Bonjour','Nous avons eu le plaisir de vous rencontrer au salon et de vous présenter les collections de tissus CJM Group.','Nous restons à votre disposition pour toute information complémentaire.','Bien cordialement,',"L’équipe CJM Group"],
+      es: ['Gracias por visitarnos','Estimado/a','Ha sido un placer recibir tu visita y compartir contigo nuestras colecciones de tejidos. Gracias por tu interés en CJM Group.','Nuestro equipo está a tu disposición para ampliar cualquier información sobre nuestras colecciones. Esperamos volver a verte pronto.','Un cordial saludo,','Equipo CJM Group','Descubrir nuestras colecciones','Hola'],
+      en: ['Thank you for visiting us','Dear','It was a pleasure welcoming you and sharing our fabric collections with you. Thank you for your interest in CJM Group.','Our team remains at your disposal for any further information about our collections. We look forward to seeing you again.','Kind regards,','The CJM Group Team','Explore our collections','Hello'],
+      fr: ['Merci de votre visite','Bonjour','Nous avons eu le plaisir de vous accueillir et de vous présenter nos collections de tissus. Merci de l’intérêt que vous portez à CJM Group.','Notre équipe reste à votre disposition pour tout renseignement complémentaire sur nos collections. Au plaisir de vous revoir prochainement.','Bien cordialement,','L’équipe CJM Group','Découvrir nos collections','Bonjour'],
     };
-    const [title,greeting,p1,p2,closing,signature] = copy[record.language] || copy.es;
-    const body=`<p style="font-size:16px;line-height:1.65;margin:0 0 18px;">${h(greeting)} ${h(c.contact)},</p>
-      <p style="font-size:16px;line-height:1.65;margin:0 0 15px;">${h(p1)}</p>
-      <p style="font-size:16px;line-height:1.65;margin:0 0 25px;">${h(p2)}</p>
-      <p style="font-size:16px;line-height:1.65;margin:0;">${h(closing)}<br/><strong>${h(signature)}</strong></p>`;
-    return brandedEmail({title:`${title} ${record.fair}`,subtitle:'CJM Group · Ferias',body,language:record.language});
+    const [title,greeting,p1,p2,closing,signature,cta,fallback] = copy[record.language] || copy.es;
+    const body=`<p style="font-size:16px;line-height:1.7;margin:0 0 18px;">${h(c.contact ? `${greeting} ${c.contact}` : fallback)},</p>
+      <p style="font-size:16px;line-height:1.7;margin:0 0 16px;">${h(p1)}</p>
+      <p style="font-size:16px;line-height:1.7;margin:0 0 24px;">${h(p2)}</p>
+      <p style="font-size:16px;line-height:1.7;margin:0 0 26px;">${h(closing)}<br/><strong>${h(signature)}</strong></p>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#302e29" style="padding:14px 20px;"><a href="https://www.cjmw.eu/" style="display:inline-block;color:#ffffff;font-size:14px;font-weight:bold;text-decoration:underline;">${h(cta)}</a></td></tr></table>`;
+    return brandedEmail({title,subtitle:record.fair,body,language:record.language});
   }
   const fields = [['Feria',record.fair],['Tipo',record.type],['Registrado por',record.salesperson],['Usuario de Stock+',record.registrarUsername],
     ['Representante responsable',record.representativeName ? `${record.representativeName} (${record.representativeCode || 'sin código'})` : record.representativeCode ? `Código ${record.representativeCode}` : 'Pendiente de asignar'],['Código cliente',c.code]];
   const groups = FAIR_CLIENT_GROUPS.map(group => {
     const rows=group.fields.filter(([key])=>c[key]).map(([key,label])=>displayPair(label,c[key])).join('');
-    return rows ? `${sectionTitle(group.title)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}</table>` : '';
+    return rows ? `${sectionTitle(group.title)}<table width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">${rows}</table>` : '';
   }).join('');
   const completion = fairClientCompletion(c);
-  const outstanding = completion.missing.length ? `<p style="font-size:13px;line-height:1.6;color:#8b5c16;"><strong>Datos recomendados por completar:</strong> ${completion.missing.map(h).join(', ')}.</p>` : '';
-  const otherFields = [...fields,['Notas del cliente', c.notes], ['Entrega solicitada',record.requestedDelivery],
-    ['Dirección especial del pedido',record.deliveryAddress],['Observaciones del pedido',record.observations]];
-  const summary=`<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${otherFields.filter(([,v])=>v).map(([k,v])=>displayPair(k,v)).join('')}</table>`;
-  const table = record.lines?.length ? `${sectionTitle('Artículos solicitados · Sin registrar en ERP')}<table role="presentation" cellpadding="6" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;font-size:13px;">
-    <tr style="background:#edf2f6;text-align:left;"><th>Referencia</th><th>Artículo</th><th>Cantidad</th><th>Libre*</th><th>Precio</th></tr>
-    ${record.lines.map(line=>`<tr><td style="border-bottom:1px solid #e5e9ef;">${h(line.code)}</td><td style="border-bottom:1px solid #e5e9ef;">${h(line.description)}</td><td style="border-bottom:1px solid #e5e9ef;">${h(line.quantity)} ${h(line.unit)}</td><td style="border-bottom:1px solid #e5e9ef;">${h(line.available)}</td><td style="border-bottom:1px solid #e5e9ef;">${line.agreedPrice==null?'Sin precio pactado':`${h(line.agreedPrice)} ${h(line.currency)}`}</td></tr>`).join('')}
-    </table><p style="font-size:12px;color:#64748b;line-height:1.5;">*Saldo estimado de PostgreSQL (almacén 00), descontadas reservas y solicitudes de feria abiertas. Comprobar stock real en CDI antes de registrar el pedido.</p>` : '';
-  const body=`<div style="padding:14px 17px;background:#fff7e7;border:1px solid #f1d69a;border-radius:8px;font-size:13px;line-height:1.5;color:#754a16;"><strong>PENDIENTE DE REGISTRO EN ERP.</strong> Este formulario no genera ni reserva pedidos automáticamente.</div>
-  ${sectionTitle('Referencia interna')}
-  <p style="font-size:13px;word-break:break-all;">${h(record.id)}</p>
-  ${summary}${groups}
-  <p style="font-size:13px;color:#526272;">Datos recomendados recibidos: <strong>${completion.complete} de ${completion.total}</strong>. Los campos omitidos no han sido inventados.</p>
-  ${outstanding}${table}`;
-  return brandedEmail({title:`${record.type === 'PEDIDO'?'Solicitud de pedido':'Nuevo contacto'} · ${record.fair}`,subtitle:'Comunicación interna · pedidos@cjmgroup.es',body,internal:true});
+  const outstanding = completion.missing.length ? `<p style="font-size:13px;line-height:1.6;color:#805016;"><strong>Datos recomendados por completar:</strong> ${completion.missing.map(h).join(', ')}.</p>` : '';
+  const renderFields = pairs => `<table width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">${pairs.filter(([,v])=>v).map(([k,v])=>displayPair(k,v)).join('')}</table>`;
+  const notes=[['Notas del cliente',c.notes],['Entrega solicitada',record.requestedDelivery],['Dirección especial del pedido',record.deliveryAddress],['Observaciones del pedido',record.observations]];
+  const table = record.lines?.length ? `${sectionTitle(`Artículos solicitados · ${record.lines.length} líneas`)}<table cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;table-layout:fixed;font-size:13px;line-height:1.5;">
+    <thead><tr style="background:#302e29;color:#ffffff;text-align:left;"><th scope="col" width="52%" style="padding:10px 8px;">Referencia / artículo</th><th scope="col" width="22%" style="padding:10px 6px;">Cantidad</th><th scope="col" width="26%" style="padding:10px 6px;">Precio</th></tr></thead><tbody>
+    ${record.lines.map((line,i)=>`<tr style="background:${i%2?'#f6f4f0':'#ffffff'};"><td valign="top" style="padding:12px 8px;border-bottom:1px solid #dedbd4;overflow-wrap:anywhere;word-break:break-word;"><strong>${h(line.code)}</strong><br/>${h(line.description)}</td><td valign="top" style="padding:12px 6px;border-bottom:1px solid #dedbd4;overflow-wrap:anywhere;word-break:break-word;"><strong>${h(line.quantity)} ${h(line.unit)}</strong></td><td valign="top" style="padding:12px 6px;border-bottom:1px solid #dedbd4;overflow-wrap:anywhere;word-break:break-word;">${line.agreedPrice==null?'Sin precio pactado':`${h(line.agreedPrice)} ${h(line.currency)}`}</td></tr>`).join('')}
+    </tbody></table><p style="font-size:12px;color:#625b50;line-height:1.6;">Solicitud comercial sin comprobación obligatoria de stock. Administración confirmará disponibilidad y condiciones antes de tramitarla.</p>` : '';
+  const body=`<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#f6f4f0" style="padding:16px;border-left:3px solid #93836a;overflow-wrap:anywhere;word-break:break-word;"><p style="font-size:11px;letter-spacing:1px;color:#625b50;margin:0 0 6px;">CLIENTE</p><p style="font-family:Georgia,'Times New Roman',serif;font-size:23px;margin:0 0 6px;">${h(c.company || 'Cliente sin razón social indicada')}</p><p style="font-size:13px;line-height:1.6;margin:0;">${[c.code,c.contact,c.city,c.country].filter(Boolean).map(h).join(' · ')}</p></td></tr></table>
+  <p style="font-size:13px;line-height:1.6;color:#754a16;margin:16px 0;"><strong>${record.type==='PEDIDO'?'Solicitud pendiente de tramitación':'Visita comercial registrada'}.</strong> Este formulario no genera ni reserva pedidos automáticamente.</p>
+  ${table}${notes.some(([,v])=>v)?sectionTitle('Entrega y observaciones')+renderFields(notes):''}
+  ${groups}${sectionTitle('Seguimiento interno')}${renderFields(fields)}
+  <p style="font-size:12px;line-height:1.6;color:#625b50;overflow-wrap:anywhere;word-break:break-all;"><strong>Referencia interna:</strong> ${h(record.id)}</p>
+  <p style="font-size:13px;line-height:1.6;color:#625b50;">Datos recomendados recibidos: <strong>${completion.complete} de ${completion.total}</strong>. Los campos omitidos no han sido inventados.</p>${outstanding}`;
+  return brandedEmail({title:record.type === 'PEDIDO'?'Solicitud de pedido':'Registro de contacto',subtitle:`${record.fair} · Comunicación interna`,body,internal:true});
 }
 
 // Disponibilidad conservadora para solicitudes recibidas en feria.

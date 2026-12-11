@@ -13,11 +13,11 @@ test('estados de trabajo distinguen preparación, lectura y envío',()=>{
 });
 test('seleccionar nuevamente el tipo de cliente no borra el formulario',()=>{
  for(const kind of ['NUEVO','EXISTENTE']) assert.ok(page.includes(`if(kind==='${kind}')return;clearCard()`));
- assert.ok(page.includes("if(type==='CONTACTO')return;clearCard()"));
+ assert.ok(page.includes("if(type==='CONTACTO')return;productSearchVersion.current++;setType('CONTACTO')"));
 });
 test('comprobación de disponibilidad invalida las respuestas anteriores a una edición',()=>{
  assert.match(page,/const version=availabilityVersion.current/);
- assert.match(page,/if\(version!==availabilityVersion.current\)return;setAvailability\(result\)/);
+ assert.match(page,/if\(version!==availabilityVersion.current\|\|controller.signal.aborted\)return;\s*setAvailability\(result\)/);
  assert.match(page,/availabilityVersion.current\+=1;setAvailability\(null\)/);
  for(const fragment of ['const addProduct=','const changeLine=','setLines(old=>old.filter']) assert.ok(page.slice(page.indexOf(fragment),page.indexOf(fragment)+400).includes('invalidateAvailability()'));
 });

@@ -34,6 +34,8 @@ export default function SearchBar({
     minSearchChars = 2,
     showOnFocus = false,
     selectFirstOnEnter = false,
+    trustServerMatches = false,
+    suggestionDetail,
 }) {
     const { token } = useAuthContext();
     const generatedId = useId();
@@ -139,7 +141,8 @@ export default function SearchBar({
                 data = await response.json();
             }
             if (!controller.signal.aborted) {
-                setSuggestions(Array.isArray(data) ? data.filter((item) => fuzzyFilter(item, value)) : []);
+                if (!Array.isArray(data)) throw new Error("Respuesta de búsqueda inválida");
+                setSuggestions(trustServerMatches ? data : data.filter((item) => fuzzyFilter(item, value)));
                 setSearchCompleted(true);
             }
         } catch (error) {
@@ -206,6 +209,7 @@ export default function SearchBar({
             setActiveIndex((index) => Math.max(index - 1, 0));
         } else if (event.key === 'Enter') {
             event.preventDefault();
+            if (selectFirstOnEnter && loading) return;
             if (activeIndex >= 0 && suggestions[activeIndex]) selectClient(suggestions[activeIndex]);
             else if (selectFirstOnEnter && suggestions.length > 0) selectClient(suggestions[0]);
             else {
@@ -322,6 +326,7 @@ export default function SearchBar({
                             >
                                 <span className="min-w-0 truncate text-sm font-semibold">
                                     {client.razclien}
+                                    {suggestionDetail && <span className="block whitespace-normal text-xs font-normal">{suggestionDetail(client)}</span>}
                                 </span>
                                 <span className="cjm-badge shrink-0">{client.codclien}</span>
                             </li>

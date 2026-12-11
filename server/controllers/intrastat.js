@@ -12,13 +12,14 @@ import {
     repartirImporteEntreLineas,
     getComprasOutputHeaders,
     parseFacturaCompra,
-    normalizeFacturaKey,
-    sanitizeRowsForExcel
+    normalizeFacturaKey
 } from '../utils/intrastatDomain.js';
 import XLSX from 'xlsx-js-style';
+import { getPortesProductCodes } from '../services/portesFacturacion.js';
 import { IntrastatModel } from '../models/Postgres/intrastat.js';
 import { validateIntrastatFile } from '../../shared/intrastatFileValidation.js';
-import { readIntrastatCsv } from '../utils/intrastatCsv.js';
+import { readIntrastatInput } from '../utils/intrastatInput.js';
+import { adaptIntrastatAlbaranes, intrastatAlbaranLineKey } from '../utils/intrastatAlbaranes.js';
 import { parseIntrastatRowsIsolated } from '../utils/intrastatParseIsolated.mjs';
 
 export class IntrastatController {
@@ -617,7 +618,31 @@ export class IntrastatController {
     }
 
     sanitizeRowsForExcel(rows) {
-        return sanitizeRowsForExcel(rows);
+        return rows.map(row => {
+            const cleanRow = {};
+
+            for (const [key, value] of Object.entries(row)) {
+                if (
+                    typeof value === 'number' &&
+                    !Number.isFinite(value)
+                ) {
+                    cleanRow[key] = '';
+                    continue;
+                }
+
+                if (
+                    typeof value === 'string' &&
+                    value.trim().toUpperCase() === 'NAN'
+                ) {
+                    cleanRow[key] = '';
+                    continue;
+                }
+
+                cleanRow[key] = value;
+            }
+
+            return cleanRow;
+        });
     }
 
     formatComprasOutputRows(rows) {
@@ -1128,6 +1153,39 @@ export class IntrastatController {
         };
     }
 
+    async filtrarRecuperadasPorIva(lineas, tipo, facturasRechazadas) {
+        if (!lineas.length) return lineas;
+
+        const ventas = tipo === 'ventas';
+        const serie = ventas ? 'codserfacventa' : 'codserfaccompra';
+        const numero = ventas ? 'nfacventa' : 'nfaccompra';
+        const clave = fila => this.normalizeFacturaKey({ serie: fila[serie], numero: fila[numero] });
+        const rechazadas = new Set(facturasRechazadas.map(clave));
+        const facturas = new Map();
+
+        for (const linea of lineas) {
+            const key = clave(linea);
+            if (key && !rechazadas.has(key)) {
+                facturas.set(key, { [serie]: linea[serie], [numero]: linea[numero] });
+            }
+        }
+
+        if (facturas.size) {
+            const filtro = { facturasList: [...facturas.values()], codigosPermitidos: ['04', '16'] };
+            const errores = ventas
+                ? await IntrastatModel.getFacturasVentaConIvaNoPermitidoByList(filtro)
+                : await IntrastatModel.getFacturasCompraConIvaNoPermitidoByList(filtro);
+            for (const factura of errores) {
+                const key = clave(factura);
+                if (rechazadas.has(key)) continue;
+                rechazadas.add(key);
+                facturasRechazadas.push(factura);
+            }
+        }
+
+        return lineas.filter(linea => !rechazadas.has(clave(linea)));
+    }
+
     async generarVentas(req, res) {
         try {
             const tipo =
@@ -1157,35 +1215,18 @@ export class IntrastatController {
             // Un archivo dañado o renombrado como .xlsx no debe acabar como un error 500.
             let rows;
             try {
-                // Los CSV se transforman en una hoja temporal manteniendo cada
-                // celda como texto: no se alteran referencias, fechas ni decimales.
-                // Los Excel existentes conservan exactamente su lectura anterior.
                 const isCsv = /\.csv$/i.test(req.file.originalname || '');
-                if (process.env.INTRASTAT_PARSER_MODE === 'isolated') {
-                    const result = await parseIntrastatRowsIsolated(req.file.buffer, isCsv);
-                    if (!result.hasSheet) {
-                        return res.status(400).json({
-                            error: 'No se encontró ninguna hoja de cálculo en el archivo.',
-                            code: 'INTRASTAT_SIN_HOJAS',
-                        });
-                    }
-                    rows = result.rows;
-                } else {
-                    // Compatible implementation; retained as the default until staging parity is demonstrated.
-                    const sheet = isCsv
-                        ? XLSX.utils.aoa_to_sheet(readIntrastatCsv(req.file.buffer))
-                        : (() => {
-                            const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-                            return workbook.Sheets?.[workbook.SheetNames?.[0]];
-                        })();
-                    if (!sheet) {
-                        return res.status(400).json({
-                            error: 'No se encontró ninguna hoja de cálculo en el archivo.',
-                            code: 'INTRASTAT_SIN_HOJAS',
-                        });
-                    }
-                    rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+                const result = process.env.INTRASTAT_PARSER_MODE === 'isolated'
+                    ? await parseIntrastatRowsIsolated(req.file.buffer, isCsv)
+                    : readIntrastatInput(req.file.buffer, isCsv);
+
+                if (!result.hasSheet) {
+                    return res.status(400).json({
+                        error: 'No se encontró ninguna hoja de cálculo en el archivo.',
+                        code: 'INTRASTAT_SIN_HOJAS',
+                    });
                 }
+                rows = result.rows;
             } catch (error) {
                 console.warn('Intrastat: archivo de entrada no interpretable:', error?.message);
                 return res.status(400).json({
@@ -1207,6 +1248,21 @@ export class IntrastatController {
                     });
             }
 
+            const albaranes = await adaptIntrastatAlbaranes(
+                rows, tipo, mesIntrastat,
+                (flujo, referencias) => IntrastatModel.getLineasPorAlbaranesIntrastat(flujo, referencias),
+            );
+            if (albaranes?.error) {
+                return res.status(400).json({
+                    error: albaranes.error,
+                    code: 'INTRASTAT_ALBARANES_INVALIDOS',
+                });
+            }
+            if (albaranes) {
+                // Conserva las cabeceras para recuperar facturas del mes aunque no haya líneas conciliadas.
+                rows = albaranes.rows.length ? albaranes.rows : [{ FACTURA: '', 'IMPORTE FACTURADO': '' }];
+            }
+
             /*
              * IMPORTANTE:
              * Compras sigue usando su método
@@ -1220,9 +1276,13 @@ export class IntrastatController {
                     .generarCompras(
                         req,
                         res,
-                        rows
+                        rows,
+                        albaranes
                     );
             }
+
+            const codigosPortes = new Set(getPortesProductCodes());
+            const esPorte = valor => codigosPortes.has(String(valor ?? '').trim().toUpperCase());
 
             let PORTES_KEY =
                 this.getColumnKey(
@@ -1315,7 +1375,8 @@ export class IntrastatController {
 
                     return (
                         base !== '' &&
-                        base !== 0
+                        base !== 0 &&
+                        !esPorte(row.CODPRODU)
                     );
                 });
 
@@ -1520,9 +1581,13 @@ export class IntrastatController {
                             facturasExistentes,
                         });
 
+                const lineasValidas = await this.filtrarRecuperadasPorIva(
+                    lineasFaltantes.filter(linea => !esPorte(linea.codprodu)), 'ventas', facturasConIvaNoPermitido,
+                );
+
                 for (
                     const linea
-                    of lineasFaltantes
+                    of lineasValidas
                 ) {
                     const facturaKey =
                         `${linea.codserfacventa}-${linea.nfacventa}`
@@ -1653,6 +1718,7 @@ export class IntrastatController {
                  * factura tiene varios
                  * albaranes.
                  */
+                const lineasCargadas = new Set(rows.map(row => row.__LINEA_ALBARAN_ERP__).filter(Boolean));
                 const lineasAlbaranesFueraMes =
                     await IntrastatModel
                         .getLineasVentasIntrastatFaltantesPorFacturaList({
@@ -1678,6 +1744,11 @@ export class IntrastatController {
                                 facturaKey
                             )
                     ) {
+                        continue;
+                    }
+
+                    if (esPorte(linea.codprodu) ||
+                        lineasCargadas.has(intrastatAlbaranLineKey(linea.codseralbventa, linea.nalbventa, linea.linea))) {
                         continue;
                     }
 
@@ -1782,63 +1853,15 @@ export class IntrastatController {
                         facturasList
                     );
 
-            const codigosMap =
-                await IntrastatModel
-                    .getCodigosProductoPorFactura(
-                        facturasList
-                    );
-
-            /*
-             * Asignación de productos
-             * por factura.
-             */
-            for (
-                const [
-                    factura,
-                    lineas,
-                ]
-                of facturasMap.entries()
-            ) {
-                let codigos =
-                    codigosMap[
-                    factura
-                    ] || [];
-
-                codigos =
-                    codigos.filter(
-                        codigo =>
-                            codigo &&
-                            String(
-                                codigo
-                            ).trim() !==
-                            ''
-                    );
-
-                let cursor =
-                    0;
-
-                for (
-                    const row
-                    of lineas
-                ) {
-                    if (
-                        cursor <
-                        codigos.length
-                    ) {
-                        row.CODPRODU =
-                            codigos[
-                            cursor
-                            ];
-
-                        cursor +=
-                            1;
-                    } else {
-                        row.CODPRODU =
-                            '';
-
-                        row.ERROR_PRODUCTO =
-                            'SIN MATCH';
-                    }
+            // Las filas conciliadas ya tienen el producto de su propia línea de albarán.
+            if (!albaranes) {
+                const codigosMap = await IntrastatModel.getCodigosProductoPorFactura(facturasList);
+                for (const [factura, lineas] of facturasMap) {
+                    const codigos = (codigosMap[factura] || []).filter(codigo => this.normalize(codigo));
+                    lineas.forEach((row, indice) => {
+                        row.CODPRODU = codigos[indice] || '';
+                        if (!row.CODPRODU) row.ERROR_PRODUCTO = 'SIN MATCH';
+                    });
                 }
             }
 
@@ -2116,11 +2139,7 @@ export class IntrastatController {
                     ] || '';
             }
 
-            const facturasIvaIncorrecto =
-                await IntrastatModel
-                    .getFacturasConIvaIncorrectoByList(
-                        facturasList
-                    );
+            const facturasIvaIncorrecto = facturasConIvaNoPermitido;
 
             /*
              * Garantizamos columnas.
@@ -2406,6 +2425,7 @@ export class IntrastatController {
                         erroresFacturas,
 
                     facturasIvaIncorrecto,
+                    ...(albaranes && { incidenciasAlbaranes: albaranes.issues }),
                 });
 
         } catch (error) {
@@ -2435,7 +2455,8 @@ export class IntrastatController {
     async generarCompras(
         req,
         res,
-        rows
+        rows,
+        albaranes = null
     ) {
         try {
             const mesIntrastat =
@@ -2793,9 +2814,13 @@ export class IntrastatController {
                             facturasExistentes,
                         });
 
+                const lineasValidas = await this.filtrarRecuperadasPorIva(
+                    lineasFaltantes, 'compras', facturasCompraConIvaNoPermitido,
+                );
+
                 for (
                     const linea
-                    of lineasFaltantes
+                    of lineasValidas
                 ) {
                     const facturaKey =
                         this
@@ -2979,11 +3004,7 @@ export class IntrastatController {
                         facturasList
                     );
 
-            const facturasIvaIncorrecto =
-                await IntrastatModel
-                    .getFacturasCompraConIvaIncorrectoByList(
-                        facturasList
-                    );
+            const facturasIvaIncorrecto = facturasCompraConIvaNoPermitido;
 
             for (
                 const [factura, lineasExcel]
@@ -3463,6 +3484,26 @@ export class IntrastatController {
                         );
                 }
 
+                const facturaCompra = facturasData[factura];
+                const abonoConfirmado = albaranes &&
+                    this.parseExcelNumber(facturaCompra?.impbase) < 0 &&
+                    (
+                        (this.normalize(facturaCompra.abonacodserfaccompra) && this.normalize(facturaCompra.abonanfaccompra)) ||
+                        (this.normalize(facturaCompra.serierectifica) && this.normalize(facturaCompra.nfacrectifica))
+                    );
+
+                // El importe de abono es informativo. El negativo ya forma parte del total.
+                if (abonoConfirmado) {
+                    for (const linea of lineas) {
+                        if (!this.normalize(linea['FACTURA ABONO'])) {
+                            linea['FACTURA ABONO'] = linea[FACTURA_KEY];
+                        }
+                        if (this.parseExcelNumber(linea['IMP. FAC. ABONO']) === '') {
+                            linea['IMP. FAC. ABONO'] = linea[IMPORTE_FACTURA_KEY];
+                        }
+                    }
+                }
+
                 if (
                     diferencia !==
                     0
@@ -3833,7 +3874,8 @@ export class IntrastatController {
                 errores:
                     erroresFacturas,
 
-                facturasIvaIncorrecto
+                facturasIvaIncorrecto,
+                ...(albaranes && { incidenciasAlbaranes: albaranes.issues }),
             });
 
         } catch (error) {

@@ -1,16 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
+import SearchBarClients from '../components/clientes/SearchBarClients.jsx';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
 import { FAIR_CLIENT_GROUPS, emptyFairClient, fairClientCompletion } from '../../shared/feriasClientFields.js';
 import { requestFerias, downloadFeriasReport } from '../utils/feriasApi.js';
 import { mergeDetectedClientFields } from '../features/ferias/cardFields.js';
 import { resizeImage, clipboardImage } from '../features/ferias/cardImages.js';
 import { newFairRequestId } from '../utils/feriasRequestId.js';
-import { FiCamera, FiCheckCircle, FiClipboard, FiMail, FiPlus, FiSearch, FiTrash2, FiUsers, FiShield } from 'react-icons/fi';
+import { FiCamera, FiCheckCircle, FiClipboard, FiMail, FiPlus, FiSearch, FiTrash2, FiUsers, FiShield, FiRefreshCw, FiPackage } from 'react-icons/fi';
 
 const blankClient = emptyFairClient;
 const big = 'min-h-[52px] rounded-xl px-5 py-3 text-base font-semibold focus-visible:ring-4 focus-visible:ring-blue-300 transition disabled:opacity-50 disabled:cursor-not-allowed';
 const field = 'min-h-[50px] w-full rounded-xl border border-slate-300 bg-white p-3 text-base text-slate-900 focus:outline-none focus:ring-4 focus:ring-blue-200';
 const panel = 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm';
+const habitualFairs=['Paris Déco Off','Intergift','Hábitat'];
 
 function useApi(token) {
   return (path,options={})=>requestFerias({path,token,options,apiBase:import.meta.env.VITE_API_BASE_URL || ''});
@@ -27,6 +29,8 @@ export default function FeriasPage() {
   const [type,setType]=useState('CONTACTO');
   const [kind,setKind]=useState('NUEVO');
   const [fair,setFair]=useState('');
+  const [fairSelection,setFairSelection]=useState('');
+  const submitLock=useRef(false);
   const [client,setClient]=useState(blankClient);
   const completion = fairClientCompletion(client);
   const [clientCode,setClientCode]=useState('');
@@ -34,11 +38,22 @@ export default function FeriasPage() {
   const [clientOptions,setClientOptions]=useState([]);
   const [productQuery,setProductQuery]=useState('');
   const [productOptions,setProductOptions]=useState([]);
+  const [productSearchState,setProductSearchState]=useState('idle');
+  const productSearchVersion=useRef(0);
   const [lines,setLines]=useState([]);
+  const productInput=useRef(null);
+  const quantityInputs=useRef(new Map());
+  const [focusQuantity,setFocusQuantity]=useState(null);
+  const [productNotice,setProductNotice]=useState('');
+  useEffect(()=>{if(focusQuantity){const input=quantityInputs.current.get(focusQuantity);input?.focus();input?.select();setFocusQuantity(null);}},[focusQuantity,lines]);
+  const validQuantity=line=>{const n=Number(String(line.quantity).replace(',','.'));return Number.isFinite(n)&&n>0&&n<=100000&&(line.unit!=='ud'||Number.isInteger(n));};
+  const quantitiesReady=lines.length>0&&lines.every(validQuantity);
   const [notes,setNotes]=useState('');
   const [delivery,setDelivery]=useState('');
   const [deliveryAddress,setDeliveryAddress]=useState('');
   const [thankYou,setThankYou]=useState(true);
+  const validClientEmail=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(client.email||'').trim());
+  const sendThankYou=thankYou&&validClientEmail;
   const [language,setLanguage]=useState('es');
   const [privacy,setPrivacy]=useState(false);
   const [allowExternalOcr,setAllowExternalOcr]=useState(false);
@@ -53,7 +68,10 @@ export default function FeriasPage() {
   const [recentStatus,setRecentStatus]=useState('idle');
   const availabilityVersion=useRef(0);
   const [availability,setAvailability]=useState(null);
-  const invalidateAvailability=()=>{availabilityVersion.current+=1;setAvailability(null);};
+  const [stockError,setStockError]=useState('');
+  const stockRequest=useRef(null);
+  const invalidateAvailability=()=>{availabilityVersion.current+=1;setAvailability(null);stockRequest.current?.abort();stockRequest.current=null;setChecking(false);setStockError('');};
+  useEffect(()=>{setAvailability(null);setStockError('');setChecking(false);return()=>{availabilityVersion.current++;stockRequest.current?.abort();stockRequest.current=null;};},[token]);
   const [message,setMessage]=useState('');
   const [receipt,setReceipt]=useState(null);
   const [recent,setRecent]=useState([]);
@@ -72,35 +90,48 @@ export default function FeriasPage() {
   if (requestKey.current === null) requestKey.current = newFairRequestId();
   const messageRef=useRef(null);
   useEffect(()=>{api('/estado').then(data=>{setOcrConfigured(data.ocrConfigured);setMailTestRecipient(data.mailTestMode ? data.mailTestRecipient : null);}).catch(()=>{});},[token]);
+  const loadFairClientSuggestions=async(value,{signal})=>{
+    const data=await api(`/clientes?q=${encodeURIComponent(value.trim())}`,{signal});
+    if(!Array.isArray(data.clients))throw new Error('Respuesta de clientes inválida.');
+    return data.clients.map(item=>({fairClient:item,codclien:item.code,razclien:item.company}));
+  };
   useEffect(()=>{
-    if(kind!=='EXISTENTE'||clientCode||clientQuery.trim().length<2){setClientOptions([]);return;}
-    const controller=new AbortController();
-    const t=setTimeout(()=>api(`/clientes?q=${encodeURIComponent(clientQuery.trim())}`,{signal:controller.signal})
-      .then(data=>setClientOptions(data.clients||[])).catch(e=>{if(e.name!=='AbortError')setMessage(e.message);}),300);
-    return()=>{clearTimeout(t);controller.abort();};
-  },[clientQuery,clientCode,kind,token]);
-  useEffect(()=>{
-    if(productQuery.trim().length<2){setProductOptions([]);return;}
+    if(type!=='PEDIDO'||productQuery.trim().length<2){setProductOptions([]);setProductSearchState('idle');return;}
+    setProductSearchState('loading');
+    const version=productSearchVersion.current;
     const controller=new AbortController();
     const t=setTimeout(()=>api(`/articulos?q=${encodeURIComponent(productQuery.trim())}`,{signal:controller.signal})
-      .then(data=>setProductOptions(data.products||[])).catch(e=>{if(e.name!=='AbortError')setMessage(e.message);}),300);
+      .then(data=>{if(!controller.signal.aborted&&version===productSearchVersion.current){if(!Array.isArray(data.products))throw new Error('Respuesta de artículos inválida.');setProductOptions(data.products);setProductSearchState('success');}}).catch(e=>{if(!controller.signal.aborted&&version===productSearchVersion.current){setProductOptions([]);setProductSearchState('error');}}),180);
     return()=>{clearTimeout(t);controller.abort();};
-  },[productQuery,token]);
+  },[productQuery,type,token]);
   const warn=(value)=>{setMessage(value);messageRef.current?.scrollIntoView({behavior:'smooth',block:'nearest'});};
   const updateClient=(key,value)=>setClient(old=>({...old,[key]:value}));
-  const reset=()=>{clearCard();requestKey.current=newFairRequestId();setClient(blankClient());setClientCode('');setClientQuery('');setClientOptions([]);setLines([]);
-    invalidateAvailability();setMessage('');setReceipt(null);setNotes('');setDelivery('');setDeliveryAddress('');setPrivacy(false);setThankYou(true);setLanguage('es');setKind('NUEVO');};
-  const chooseExisting=(item)=>{setClientCode(item.code);setClient({...blankClient(),...item});setClientQuery(`${item.company} (${item.code})`);setClientOptions([]);invalidateAvailability();};
-  const addProduct=(p)=>{setLines(old=>old.some(line=>line.code===p.code)?old:[...old,{code:p.code,description:p.description,quantity:'',unit:'m',agreedPrice:'',currency:'EUR'}]);setProductQuery('');setProductOptions([]);invalidateAvailability();};
-  const changeLine=(code,key,value)=>{setLines(old=>old.map(l=>l.code===code?{...l,[key]:value}:l));invalidateAvailability();};
+  const reset=()=>{productSearchVersion.current++;clearCard();requestKey.current=newFairRequestId();setClient(blankClient());setClientCode('');setClientQuery('');setClientOptions([]);setProductQuery('');setProductOptions([]);setLines([]);setProductNotice('');
+    invalidateAvailability();setMessage('');setReceipt(null);setNotes('');setDelivery('');setDeliveryAddress('');setPrivacy(false);setThankYou(true);setLanguage('es');};
+  const chooseExisting=(item)=>{setClientCode(item.code);setClient({...blankClient(),...item});setClientQuery(`${item.company} (${item.code})`);setClientOptions([]);setThankYou(true);invalidateAvailability();};
+  const addProduct=(p)=>{
+    const existing=lines.some(line=>line.code===p.code);
+    if(!existing&&lines.length>=25){setProductNotice('Máximo de 25 artículos por solicitud.');return;}
+    invalidateAvailability();
+    productSearchVersion.current++;
+    setLines(old=>old.some(line=>line.code===p.code)?old:[...old,{code:p.code,description:p.description,quantity:'',unit:'m',agreedPrice:'',currency:'EUR'}]);
+    setProductQuery('');setProductOptions([]);setProductSearchState('idle');setFocusQuantity(p.code);
+    setProductNotice(existing?'Artículo ya añadido. Ajusta su cantidad.':`${p.code} añadido. Indica la cantidad.`);
+  };
+  const changeLine=(code,key,value)=>{setLines(old=>old.map(l=>l.code===code?{...l,[key]:value}:l));if(key==='quantity'||key==='unit')invalidateAvailability();};
   const build=()=>({requestKey:requestKey.current,type,fair,clientKind:kind,clientCode,
-    client,thankYou,language,privacyConfirmed:privacy,lines:lines.map(l=>({...l,quantity:Number(String(l.quantity).replace(',','.'))})),observations:notes,requestedDelivery:delivery,deliveryAddress});
+    client,thankYou:sendThankYou,language,privacyConfirmed:privacy,lines:lines.map(l=>({...l,quantity:Number(String(l.quantity).replace(',','.'))})),observations:notes,requestedDelivery:delivery,deliveryAddress});
   const check=async()=>{
+    if(stockRequest.current||!quantitiesReady||working)return;
     const version=availabilityVersion.current;
-    setChecking(true);setMessage('');
-    try{const result=await api('/disponibilidad',{method:'POST',body:JSON.stringify({lines:build().lines})});if(version!==availabilityVersion.current)return;setAvailability(result);
-      if(!result.canSubmit)warn('Algunos artículos no tienen cantidad disponible confirmada. Corrige las cantidades o consulta con Administración.');
-    }catch(e){if(version===availabilityVersion.current){warn(e.message);invalidateAvailability();}}finally{setChecking(false);}
+    const controller=new AbortController();stockRequest.current=controller;
+    setChecking(true);setStockError('');setAvailability(null);
+    try{const result=await api('/disponibilidad',{method:'POST',signal:controller.signal,body:JSON.stringify({lines:build().lines})});
+      if(!Array.isArray(result?.items))throw new Error('Respuesta de existencias inválida.');
+      if(version!==availabilityVersion.current||controller.signal.aborted)return;
+      setAvailability(result);
+    }catch(e){if(version===availabilityVersion.current&&!controller.signal.aborted)setStockError('No se pudo consultar el stock. Puedes reintentar o enviar igualmente.');}
+    finally{if(stockRequest.current===controller){stockRequest.current=null;setChecking(false);}}
   };
   const captureFile=async(file,side)=>{
     if(!file||working)return;
@@ -166,21 +197,22 @@ export default function FeriasPage() {
     catch(e){warn(e.message);}finally{setClosing(null);}
   };
   const submit=async()=>{
-    if(working||receipt)return;
+    if(working||receipt||submitLock.current)return;
     if(!registrarName)return warn('No se puede identificar al usuario conectado. Vuelve a iniciar sesión.');
     if(kind==='NUEVO'&&!hasAssignedRepresentative)return warn('Tu usuario no tiene representante comercial asignado. Solicita al administrador que lo configure antes de registrar clientes nuevos.');
-    if(!fair.trim())return warn('Indica en qué feria se realizó el contacto.');
+    if((fair.trim().length<3||fair.trim()==='__other__'))return warn('Indica en qué feria se realizó el contacto.');
     if(kind==='EXISTENTE'&&!clientCode)return warn('Selecciona un cliente de los resultados del buscador.');
     if(kind==='NUEVO'&&(!client.company.trim()||!client.contact.trim()))return warn('Completa la empresa y la persona de contacto.');
     if(kind==='NUEVO'&&!client.email.trim()&&!client.phone.trim()&&!client.mobile.trim())return warn('Indica al menos un correo, teléfono o móvil.');
-    if(kind==='NUEVO'&&thankYou&&!client.email.trim())return warn('No hay correo para enviar el agradecimiento. Introduce uno o desmarca esa opción.');
+    if(client.email.trim()&&!validClientEmail)return warn('Revisa el correo electrónico del cliente.');
     if(kind==='NUEVO'&&!privacy)return warn('Confirma que el cliente facilitó sus datos para esta gestión.');
-    if(type==='PEDIDO'&&(!lines.length||!availability?.canSubmit))return warn('Añade artículos y comprueba su disponibilidad antes de enviar.');
-    if(!window.confirm(type==='PEDIDO'?'Enviar esta SOLICITUD DE PEDIDO a Administración (sin crear pedido en ERP ni reservar stock)?':'Registrar la visita y enviar las notificaciones seleccionadas?'))return;
+    if(type==='PEDIDO'&&!quantitiesReady)return warn('Añade artículos con cantidades válidas (unidades enteras y máximo 100.000).');
+    submitLock.current=true;
+    invalidateAvailability();
     setWorking(true);setWorkLabel('Guardando y enviando…');setMessage('');
-    try {const response=await api('/solicitudes',{method:'POST',body:JSON.stringify(build())});setReceipt(response);
+    try {const response=await api('/solicitudes',{method:'POST',body:JSON.stringify(build())});setReceipt(response);setFair(fair.trim());
     }catch(e){warn(`${e.message} Si el envío se interrumpió, no repitas a ciegas: conserva la pantalla y consulta el estado de la solicitud.`);}
-    finally{setWorking(false);}
+    finally{submitLock.current=false;setWorking(false);}
   };
   return <div className="cjm-phase5c-ferias mx-auto max-w-5xl space-y-5 p-4 pb-32 text-slate-900 sm:p-6">
     <header className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
@@ -252,11 +284,11 @@ export default function FeriasPage() {
       <div className="mt-3 space-y-1">{receipt.mails?.map(m=><p key={m.destino_tipo}>{mailTestRecipient ? (m.destino_tipo==='INTERNO'?'Notificación interna de prueba':'Agradecimiento de prueba') : (m.destino_tipo==='INTERNO'?'Correo a pedidos':'Agradecimiento al cliente')}: <b>{m.estado==='ENVIADO'?'Enviado':'Pendiente de revisión'}</b></p>)}</div>
       <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No se ha creado un pedido en CDI ni se han reservado metros.</p>
       <button className={`${big} mt-5 bg-slate-900 text-white`} onClick={reset}>Registrar otro contacto o pedido</button>
-    </section> : <>
+    </section> : <fieldset disabled={working} aria-busy={working} className="m-0 min-w-0 space-y-5 border-0 p-0">
       <section className={panel}>
         <h2 className="mb-3 text-xl font-bold">1. ¿Qué necesitas hacer?</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <button type="button" aria-pressed={type==='CONTACTO'} disabled={working} onClick={()=>{if(type==='CONTACTO')return;clearCard();setType('CONTACTO');setKind('NUEVO');setClient(blankClient());setClientCode('');setClientQuery('');invalidateAvailability();}} className={`${big} flex items-center gap-3 border-2 text-left ${type==='CONTACTO'?'border-blue-700 bg-blue-50':'border-slate-200 bg-white'}`}><FiUsers size={28}/> Registrar visita (cliente nuevo o existente)</button>
+          <button type="button" aria-pressed={type==='CONTACTO'} disabled={working} onClick={()=>{if(type==='CONTACTO')return;productSearchVersion.current++;setType('CONTACTO');invalidateAvailability();}} className={`${big} flex items-center gap-3 border-2 text-left ${type==='CONTACTO'?'border-blue-700 bg-blue-50':'border-slate-200 bg-white'}`}><FiUsers size={28}/> Registrar visita (cliente nuevo o existente)</button>
           <button type="button" aria-pressed={type==='PEDIDO'} disabled={working} onClick={()=>{if(type==='PEDIDO')return;setType('PEDIDO');invalidateAvailability();}} className={`${big} flex items-center gap-3 border-2 text-left ${type==='PEDIDO'?'border-blue-700 bg-blue-50':'border-slate-200 bg-white'}`}><FiClipboard size={28}/> Solicitar pedido</button>
         </div>
         <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -270,20 +302,32 @@ export default function FeriasPage() {
           </p>}
         </div>
         <label className="mt-5 block font-semibold" htmlFor="fair">Nombre de la feria *</label>
-        <input id="fair" className={`${field} mt-2`} placeholder="Ej. Paris Déco Off 2027" value={fair} onChange={e=>setFair(e.target.value)} maxLength={120}/>
+        <select id="fair" className={`${field} mt-2`} disabled={working} value={fairSelection} onChange={e=>{const value=e.target.value;setFairSelection(value);setFair(value==='__other__'?'':value);}}>
+          <option value="">Seleccionar feria</option>{habitualFairs.map(name=><option key={name} value={name}>{name}</option>)}<option value="__other__">Otra feria…</option>
+        </select>
+        {fairSelection==='__other__'&&<input aria-label="Nombre de otra feria" className={`${field} mt-2`} disabled={working} value={fair} onChange={e=>setFair(e.target.value)} maxLength={120} placeholder="Escribe el nombre de la feria"/>}
       </section>
       <section className={panel}>
         <h2 className="mb-4 text-xl font-bold">2. Datos del cliente</h2>
         <p className="mb-4 rounded-xl bg-blue-50 p-3 text-sm font-semibold text-blue-950">Si el visitante ya es cliente de CJM, selecciónalo en «Ya es cliente» aunque solo venga a saludarnos. Así figurará correctamente como visitante en el Excel de su representante.</p>
         <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <button type="button" aria-pressed={kind==='EXISTENTE'} className={`${big} border-2 ${kind==='EXISTENTE'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>{if(kind==='EXISTENTE')return;clearCard();setKind('EXISTENTE');setClient(blankClient());setClientCode('');setClientQuery('');invalidateAvailability();}}>Ya es cliente</button>
-          <button type="button" aria-pressed={kind==='NUEVO'} className={`${big} border-2 ${kind==='NUEVO'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>{if(kind==='NUEVO')return;clearCard();setKind('NUEVO');setClient(blankClient());setClientCode('');setClientQuery('');invalidateAvailability();}}>Es un cliente nuevo</button>
+          <button type="button" aria-pressed={kind==='EXISTENTE'} className={`${big} border-2 ${kind==='EXISTENTE'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>{if(kind==='EXISTENTE')return;clearCard();setKind('EXISTENTE');setClientOptions([]);setClient(blankClient());setClientCode('');setClientQuery('');setThankYou(true);invalidateAvailability();}}>Ya es cliente</button>
+          <button type="button" aria-pressed={kind==='NUEVO'} className={`${big} border-2 ${kind==='NUEVO'?'border-blue-700 bg-blue-50':'border-slate-200'}`} disabled={working} onClick={()=>{if(kind==='NUEVO')return;clearCard();setKind('NUEVO');setClientOptions([]);setClient(blankClient());setClientCode('');setClientQuery('');setThankYou(true);invalidateAvailability();}}>Es un cliente nuevo</button>
         </div>
         {kind==='EXISTENTE'?<>
-          <label className="block font-semibold" htmlFor="search-client">Buscar por nombre de empresa</label>
-          <div className="relative mt-2"><FiSearch className="absolute left-4 top-4"/><input id="search-client" className={`${field} pl-11`} value={clientQuery} onChange={e=>{setClientQuery(e.target.value);setClientCode('');}} placeholder="Escribe el nombre del cliente"/></div>
-          {!!clientOptions.length&&<ul className="mt-2 space-y-2">{clientOptions.map(c=><li key={c.code}><button className={`${big} w-full border bg-slate-50 text-left`} onClick={()=>chooseExisting(c)}>{c.company} · {c.code}<span className="block text-sm font-normal">{c.city}</span></button></li>)}</ul>}
-          {!!clientCode&&<p className="mt-3 rounded-xl bg-emerald-50 p-3 text-emerald-900">Cliente seleccionado: <strong>{client.company}</strong> · {clientCode}</p>}
+          {!clientCode&&<div><SearchBarClients
+            inputId="search-client" searchTerm={clientQuery} setSearchTerm={setClientQuery}
+            suggestions={clientOptions} setSuggestions={setClientOptions}
+            handleSuggestionClick={option=>chooseExisting(option.fairClient)} handleSearchEnter={()=>{}}
+            searchScope="ferias" loadSuggestions={loadFairClientSuggestions}
+            label="Buscar cliente por empresa, código, NIF, correo o localidad"
+            placeholder="Empresa, código, NIF, correo…" showSearchButton={false}
+            debounceMs={180} selectFirstOnEnter trustServerMatches
+            suggestionDetail={item=>[item.fairClient.city,item.fairClient.country].filter(Boolean).join(' · ')}
+          /></div>}
+          {!!clientCode&&<><p className="mt-3 rounded-xl bg-emerald-50 p-3 text-emerald-900">Cliente seleccionado: <strong>{client.company}</strong> · {clientCode}</p><button type="button" className={`${big} mt-2 border border-slate-300`} onClick={()=>{setClientCode('');setClient(blankClient());setClientQuery('');setClientOptions([]);setThankYou(true);invalidateAvailability();}}>Cambiar cliente</button>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">{[['contact','Persona de contacto'],['email','Correo electrónico'],['phone','Teléfono']].map(([key,label])=><label key={key}>{label}<input className={field} disabled={working} value={client[key]||''} onChange={e=>updateClient(key,e.target.value)}/></label>)}</div>
+          <details className="mt-3"><summary className="cursor-pointer font-semibold">Ver ficha completa</summary>{client.representativeCode&&<p className="mt-2 text-sm">Representante: {client.representativeCode}</p>}{FAIR_CLIENT_GROUPS.map(g=><div key={g.id} className="mt-3"><h3 className="font-semibold">{g.title}</h3>{g.fields.filter(([key])=>client[key]).map(([key,label])=><p key={key} className="text-sm">{label}: {client[key]}</p>)}</div>)}</details></>}
         </>:<>
           <div className="fair-card-capture rounded-xl bg-blue-50 p-4 text-sm text-blue-950" aria-busy={working}>
             <strong>¿Te han entregado una tarjeta de visita?</strong> Fotografía, selecciona o pega una o ambas caras con buena luz. El sistema rellenará únicamente los datos que pueda leer y podrás corregirlos antes de enviar.
@@ -324,47 +368,56 @@ export default function FeriasPage() {
           </details>)}</div>
           <label className="mt-4 block font-semibold">Observaciones adicionales del cliente<textarea rows={3} className={`${field} mt-2`} value={client.notes} onChange={e=>updateClient('notes',e.target.value)} maxLength={1500}/></label>
           <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
-            <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 h-6 w-6 flex-shrink-0" checked={thankYou} onChange={e=>setThankYou(e.target.checked)}/><span><b>Enviar correo de agradecimiento al cliente</b><span className="block text-sm text-slate-600">Agradecimiento por visitarnos en la feria, sin publicidad ni registro automático en el ERP.</span></span></label>
-            {thankYou&&!client.email.trim()&&<p className="text-sm font-semibold text-amber-900">Para enviar el agradecimiento necesitas un correo válido. Si no lo tienes, desmarca esta opción.</p>}
-            {thankYou&&<label className="block font-semibold">Idioma del agradecimiento
-              <select className={`${field} mt-2`} value={language} onChange={e=>setLanguage(e.target.value)}>
-                <option value="es">Español</option><option value="en">English</option><option value="fr">Français</option>
-              </select></label>}
             <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 h-6 w-6 flex-shrink-0" checked={privacy} onChange={e=>setPrivacy(e.target.checked)}/><span>Confirmo que la persona facilitó estos datos para gestionar el contacto o pedido solicitado.</span></label>
           </div>
         </>}
+          <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
+            <label className="flex items-start gap-3"><input type="checkbox" className="mt-1 h-6 w-6 flex-shrink-0" checked={sendThankYou} disabled={!validClientEmail||working} onChange={e=>setThankYou(e.target.checked)}/><span><b>Enviar correo de agradecimiento al cliente</b><span className="block text-sm text-slate-600">Agradecimiento por visitarnos en la feria, sin publicidad ni registro automático en el ERP.</span></span></label>
+            {!validClientEmail&&<p className="text-sm text-slate-600">Sin correo válido no se enviará el agradecimiento. Si el cliente facilita su correo, podrás activarlo automáticamente.</p>}
+            {sendThankYou&&<label className="block font-semibold">Idioma del agradecimiento
+              <select className={`${field} mt-2`} value={language} onChange={e=>setLanguage(e.target.value)}>
+                <option value="es">Español</option><option value="en">English</option><option value="fr">Français</option>
+              </select></label>}
+          </div>
       </section>
       {type==='CONTACTO'&&<section className={`${panel} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}><div><h3 className="font-bold">¿También quiere realizar un pedido?</h3><p className="text-sm text-slate-600">No tendrás que volver a rellenar el cliente.</p></div><button className={`${big} bg-blue-700 text-white`} disabled={working} onClick={()=>{setType('PEDIDO');invalidateAvailability();}}>Añadir pedido <FiPlus className="inline"/></button></section>}
-      {type==='PEDIDO'&&<section className={panel}>
-        <h2 className="mb-2 text-xl font-bold">3. Artículos solicitados</h2>
-        <p className="mb-4 text-slate-600">Buscar referencia o nombre del tejido. Se comprueba stock libre antes de enviar.</p>
-        <label htmlFor="search-product" className="font-semibold">Buscar artículo</label>
-        <div className="relative mt-2"><FiSearch className="absolute left-4 top-4"/><input id="search-product" className={`${field} pl-11`} value={productQuery} onChange={e=>setProductQuery(e.target.value)} placeholder="Ej. ARE02644 o nombre del tejido"/></div>
-        {!!productOptions.length&&<ul className="mt-2 space-y-2">{productOptions.map(p=><li key={p.code}><button className={`${big} w-full border bg-slate-50 text-left`} onClick={()=>addProduct(p)}><b>{p.code}</b> · {p.description}</button></li>)}</ul>}
+      {type==='PEDIDO'&&<section className={`${panel} fair-order`}>
+        <div className="fair-order-heading"><h2 className="text-xl font-bold">3. Artículos solicitados</h2><span className="text-sm font-semibold">{lines.length}/25 artículos</span></div>
+        <div className="fair-stock-panel mt-3">
+          <div className="min-w-0"><h3 className="font-bold flex items-center gap-2"><FiPackage aria-hidden="true"/> Existencias</h3><p className="text-sm">Consulta opcional · almacén 00. Puedes enviar sin stock.</p></div>
+          <button type="button" disabled={checking||working||!quantitiesReady} onClick={check} className={`${big} fair-stock-button bg-blue-700 text-white`}><FiRefreshCw aria-hidden="true"/>{checking?'Consultando…':availability?'Actualizar stock':'Consultar stock'}</button>
+          <div role="status" className="fair-stock-status text-sm">{stockError|| (checking?'Consultando existencias…':availability?(availability.canSubmit?'Disponibilidad orientativa suficiente.':'Stock insuficiente o sin confirmar. Puedes enviar igualmente.'):!lines.length?'Añade artículos para consultar.':!quantitiesReady?'Completa las cantidades para consultar.':'Stock sin consultar.')}</div>
+        </div>
+        <label htmlFor="search-product" className="mt-4 block font-semibold">Buscar y añadir artículo</label>
+        <div className="relative mt-2"><FiSearch className="absolute left-4 top-4" aria-hidden="true"/><input ref={productInput} id="search-product" className={`${field} pl-11`} value={productQuery} onChange={e=>{productSearchVersion.current++;setProductNotice('');setProductSearchState(e.target.value.trim().length>=2?'loading':'idle');setProductQuery(e.target.value);setProductOptions([]);}} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();const exact=productOptions.find(p=>p.code.toUpperCase()===productQuery.trim().toUpperCase());if(exact||productOptions.length===1)addProduct(exact||productOptions[0]);}}} placeholder="Referencia, colección o descripción" autoComplete="off" enterKeyHint="search"/></div>
+        <div role="status" className="mt-1 text-sm text-slate-600">{productSearchState==='loading'?'Buscando artículos…':productSearchState==='error'?'No se pudo buscar. Modifica el texto para reintentar.':productSearchState==='success'&&!productOptions.length?'No hay artículos con esa búsqueda. Prueba otro término.':productNotice}</div>
+        {!!productOptions.length&&<ul className="fair-product-results mt-2 space-y-1">{productOptions.map(p=><li key={p.code}><button type="button" className="fair-product-option w-full rounded-xl border border-slate-200 bg-slate-50 text-left" onClick={()=>addProduct(p)}><span className="min-w-0"><b>{p.code}</b><span className="block text-sm">{p.description}</span>{p.collection&&<span className="block text-xs text-slate-600">{p.collection}</span>}</span><span className="fair-product-action">{lines.some(l=>l.code===p.code)?<FiCheckCircle size={20}/>:<FiPlus size={20}/>}<span>{lines.some(l=>l.code===p.code)?'Editar':'Añadir'}</span></span></button></li>)}</ul>}
         <div className="mt-4 space-y-3">{lines.map(line=>{
           const info=availability?.items?.find(i=>i.code===line.code);
-          return <div key={line.code} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-start justify-between gap-2"><div><strong>{line.code}</strong><p>{line.description}</p></div><button aria-label={`Quitar ${line.code}`} className="rounded-lg p-3 text-red-700" onClick={()=>{setLines(old=>old.filter(l=>l.code!==line.code));invalidateAvailability();}}><FiTrash2 size={22}/></button></div>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="font-semibold">Cantidad <input inputMode="decimal" className={`${field} mt-1`} value={line.quantity} onChange={e=>changeLine(line.code,'quantity',e.target.value)} placeholder="Ej. 5,5"/></label>
-              <label className="font-semibold">Unidad<select className={`${field} mt-1`} value={line.unit} onChange={e=>changeLine(line.code,'unit',e.target.value)}><option value="m">Metros</option><option value="ud">Unidades</option></select></label></div>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="font-semibold">Precio acordado (opcional)
+          const stockKnown=Number.isFinite(info?.available);
+          const sufficient=stockKnown&&info.available>=Number(String(line.quantity).replace(',','.'));
+          return <div key={line.code} className="fair-order-line rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
+            <div className="flex items-start justify-between gap-2"><div className="min-w-0"><strong>{line.code}</strong><p className="text-sm">{line.description}</p></div><button type="button" aria-label={`Quitar ${line.code}`} className="shrink-0 rounded-lg p-2 text-red-700" onClick={()=>{setLines(old=>old.filter(l=>l.code!==line.code));invalidateAvailability();}}><FiTrash2 size={20}/></button></div>
+            <div className="fair-quantity-grid mt-2"><label className="font-semibold text-sm">Cantidad <input ref={el=>{if(el)quantityInputs.current.set(line.code,el);else quantityInputs.current.delete(line.code);}} inputMode={line.unit==='ud'?'numeric':'decimal'} enterKeyHint="next" aria-invalid={line.quantity!==''&&!validQuantity(line)} className={`${field} mt-1`} value={line.quantity} onChange={e=>changeLine(line.code,'quantity',e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&validQuantity(line)){e.preventDefault();productInput.current?.focus();}}} placeholder="Ej. 5,5"/></label>
+              <label className="font-semibold text-sm">Unidad<select className={`${field} mt-1`} value={line.unit} onChange={e=>changeLine(line.code,'unit',e.target.value)}><option value="m">Metros</option><option value="ud">Unidades</option></select></label></div>
+            {line.quantity!==''&&!validQuantity(line)&&<p className="mt-1 text-sm text-red-700">Cantidad positiva hasta 100.000; unidades enteras.</p>}
+            {info&&<div className="fair-line-stock mt-3" data-stock={stockKnown?(sufficient?'enough':'low'):'unknown'}><strong>{stockKnown?(sufficient?'Stock suficiente':info.available===0?'Sin stock':'Stock insuficiente'):'Stock sin confirmar'}</strong><div className="fair-stock-values"><span>Libre <b>{stockKnown?info.available:'—'}</b></span><span>Reservado <b>{info.reserved??'—'}</b></span><span>Por servir <b>{info.pendingServe??'—'}</b></span></div></div>}
+            <details className="mt-2"><summary className="cursor-pointer font-semibold text-sm">Precio acordado (opcional)</summary><div className="fair-quantity-grid mt-2"><label className="font-semibold">Precio
               <input type="number" min="0" step="0.01" className={`${field} mt-1`} value={line.agreedPrice} onChange={e=>changeLine(line.code,'agreedPrice',e.target.value)} placeholder="Sin precio pactado" />
               </label><label className="font-semibold">Moneda<select className={`${field} mt-1`} value={line.currency} onChange={e=>changeLine(line.code,'currency',e.target.value)}>
-                <option value="EUR">EUR</option><option value="USD">USD</option><option value="GBP">GBP</option></select></label></div>
-                        {info&&<div className={`mt-3 rounded-lg p-3 text-sm ${info.available!==null&&info.available>=Number(String(line.quantity).replace(',','.'))?'bg-emerald-50 text-emerald-900':'bg-amber-50 text-amber-950'}`}>Stock libre estimado: <b>{info.available===null?'Sin confirmar':info.available}</b> · Reservado: {info.reserved??'—'} · Por servir: {info.pendingServe??'—'} · Solicitudes de feria: {info.fairPending??'—'}</div>}
+                <option value="EUR">EUR</option><option value="USD">USD</option><option value="GBP">GBP</option></select></label></div></details>
           </div>})}</div>
-        <button disabled={checking||working||!lines.length} onClick={check} className={`${big} mt-4 w-full bg-blue-700 text-white`}>{checking?'Comprobando existencias…':'Comprobar disponibilidad de todos los artículos'}</button>
-        {availability?.canSubmit&&<p className="mt-3 rounded-xl bg-emerald-50 p-3 font-semibold text-emerald-900">Disponibilidad comprobada. Se volverá a consultar al enviar.</p>}
-        <p className="mt-2 text-sm text-amber-900">No se reserva stock automáticamente. Administración verificará nuevamente las existencias en CDI Gest antes de introducir el pedido.</p>
-        <label className="mt-5 block font-semibold">Dirección de entrega (si es distinta de la del cliente)<textarea className={`${field} mt-2`} rows={2} value={deliveryAddress} onChange={e=>setDeliveryAddress(e.target.value)} /></label>
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2"><label className="font-semibold">Entrega solicitada<input className={`${field} mt-2`} value={delivery} onChange={e=>setDelivery(e.target.value)} placeholder="Ej. Lo antes posible"/></label><label className="font-semibold">Notas del pedido<textarea rows={2} className={`${field} mt-2`} value={notes} onChange={e=>setNotes(e.target.value)}/></label></div>
+        {!!lines.length&&<button type="button" className={`${big} fair-add-more mt-3 w-full border border-slate-300`} onClick={()=>productInput.current?.focus()}><FiPlus className="inline" aria-hidden="true"/> Añadir otro artículo</button>}
+        <details className="mt-4"><summary className="cursor-pointer font-semibold">Entrega y observaciones (opcional)</summary><label className="mt-5 block font-semibold">Dirección de entrega (si es distinta de la del cliente)<textarea className={`${field} mt-2`} rows={2} value={deliveryAddress} onChange={e=>setDeliveryAddress(e.target.value)} /></label>
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2"><label className="font-semibold">Entrega solicitada<input className={`${field} mt-2`} value={delivery} onChange={e=>setDelivery(e.target.value)} placeholder="Ej. Lo antes posible"/></label><label className="font-semibold">Notas del pedido<textarea rows={2} className={`${field} mt-2`} value={notes} onChange={e=>setNotes(e.target.value)}/></label></div></details>
       </section>}
       <div ref={messageRef} role="alert">{message&&<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 font-semibold text-amber-950">{message}</div>}</div>
       <section className={panel}>
         <h2 className="mb-2 text-xl font-bold">{type==='CONTACTO'?'3':'4'}. Revisar y enviar</h2>
-        <p className="mb-4">La información llegará a <b>pedidos@cjmgroup.es</b>. Administración deberá registrarla en el ERP.</p>
-        <button disabled={working||checking||!registrarName||(kind==='NUEVO'&&!hasAssignedRepresentative)||type==='PEDIDO'&&!availability?.canSubmit} onClick={submit} className={`${big} flex w-full items-center justify-center gap-2 bg-emerald-700 text-white`}><FiMail size={22}/>{working?workLabel:type==='PEDIDO'?'Enviar solicitud de pedido':'Registrar contacto y enviar correo'}</button>
+        {type==='CONTACTO'&&<details className="mb-3"><summary className="cursor-pointer font-semibold">Observaciones de la visita (opcional)</summary><textarea aria-label="Observaciones de la visita" className={`${field} mt-2`} rows={2} maxLength={1500} value={notes} onChange={e=>setNotes(e.target.value)}/></details>}
+        <p className="mb-4">La información llegará a <b>pedidos@cjmgroup.es</b>{sendThankYou?` y se enviará un agradecimiento a ${client.email}`:""}. No se crea un pedido en el ERP.</p>
+        <button disabled={working||!registrarName||(kind==='NUEVO'&&!hasAssignedRepresentative)||type==='PEDIDO'&&!lines.length} onClick={submit} className={`${big} flex w-full items-center justify-center gap-2 bg-emerald-700 text-white`}><FiMail size={22}/>{working?workLabel:type==='PEDIDO'?'Enviar solicitud de pedido':'Registrar contacto y enviar correo'}</button>
       </section>
-    </>}
+    </fieldset>}
   </div>;
 }

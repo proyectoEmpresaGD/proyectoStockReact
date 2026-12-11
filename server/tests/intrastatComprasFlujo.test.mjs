@@ -24,7 +24,12 @@ function execute({
         getRangoMesIntrastat: range.getRangoMesIntrastat.bind(range),
         async getFacturasCompraFueraDeMes() { return fuera; },
         async getLineasComprasIntrastatFaltantesPorMes(args) { calls.push(args); return faltantes; },
-        async getFacturasCompraConIvaNoPermitidoByList() { return ivaNoPermitido; },
+        async getFacturasCompraConIvaNoPermitidoByList({ facturasList }) {
+            return ivaNoPermitido.filter(rechazada => facturasList.some(factura =>
+                factura.nfaccompra === rechazada.nfaccompra &&
+                factura.codserfaccompra === rechazada.codserfaccompra
+            ));
+        },
         async getFacturasCompraByList() { return {}; },
         async getProveedoresByFacturas() { return {}; },
         async getKmByProveedores() { return {}; },
@@ -77,10 +82,19 @@ test('recupera las líneas de compra ausentes respetando el filtrado de facturas
 test('excluye las facturas con IVA no permitido sin incluirlas en el Excel', async () => {
     const { result, statusCode, calls } = await execute({
         input: [{ FACTURA: 'A-555', 'IMPORTE FACTURADO': 100 }],
-        ivaNoPermitido: [{ codserfaccompra: 'A', nfaccompra: '555' }],
+        faltantes: [
+            { codserfaccompra: 'A', nfaccompra: '555', importe_facturado: 100, codiva: '04' },
+            { codserfaccompra: 'A', nfaccompra: '556', importe_facturado: 50, codiva: '04' },
+        ],
+        ivaNoPermitido: [
+            { codserfaccompra: 'A', nfaccompra: '555', codigos_iva: '21' },
+            { codserfaccompra: 'A', nfaccompra: '556', codigos_iva: 'Sin IVA' },
+        ],
     });
     assert.equal(statusCode, 200, JSON.stringify(result));
     assert.equal(calls.find(c => c.rows)?.rows?.length, 0);
+    assert.deepEqual(Array.from(result.facturasIvaIncorrecto, factura => factura.nfaccompra), ['555', '556']);
+    assert.deepEqual(Array.from(result.facturasIvaIncorrecto, factura => factura.codigos_iva), ['21', 'Sin IVA']);
 });
 
 test('con factura permitida y sin mes conserva las filas originales', async () => {

@@ -1,15 +1,14 @@
+import { withTransaction } from '../db/withTransaction.js';
 import { randomUUID, createHash } from 'node:crypto';
 import nodemailer from 'nodemailer';
-import { fileURLToPath } from 'node:url';
 import { ClienteModel } from '../models/Postgres/clients.js';
 import { StockModel } from '../models/Postgres/stock.js';
 import { normalizeUserClientAccess } from '../utils/clientPortfolioAccess.js';
-import { normalizeFairSubmission, assertAvailability, mailHtml, summarizeFairInventory, FAIR_LOGO_CID, escapeHtml } from './feriasRules.js';
+import { normalizeFairSubmission, validateFairProductLines, mailHtml, summarizeFairInventory, escapeHtml } from './feriasRules.js';
 import { createFeriasMailPolicy, FERIAS_TEST_MAILBOX, isFeriasTestMessage, prepareFeriasMailSubject } from './feriasMailRouting.js';
 import { getFairRepresentative, requireFairNewClientRepresentative, getFairVisitorScope, isFairAdmin, isFairReportAdmin, fairVisitorIdentitySQL } from './feriasVisitorRegistry.js';
 import { buildFairRepresentativeReport, createFairRepresentativeWorkbook } from './feriasReport.js';
 
-const fairLogoPath = fileURLToPath(new URL('../assets/cjm-marca-negro.png', import.meta.url));
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 const text = v => String(v ?? '').trim();
 const normalizeUser = user => String(user?.id ?? user?.username ?? '');
@@ -31,11 +30,12 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
   const replyAddress = 'info@cjmw.eu';
   const mailReady = Boolean(smtpUser && smtpPass);
   // Extrae los datos disponibles de la ficha existente; no se permite que
-  // el navegador sobrescriba la ficha del cliente en la solicitud de feria.
+  // el navegador modifique los datos maestros: solo contacto de esta visita.
   function existingClientData(found) {
+    const emails = text(found.email).split(/[,;\s]+/).filter(v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v));
     return {
       code: text(found.codclien), company: text(found.razclien), tradingName: text(found.nomcomer),
-      contact: text(found.nomclien), email: text(found.email), phone: text(found.tlfno),
+      contact: text(found.nomclien), email: emails[0] || '', alternateEmail: emails[1] || '', phone: text(found.tlfno),
       taxId: text(found.nif), address: text(found.direccion), postalCode: text(found.cp),
       city: text(found.localidad), province: text(found.codprovi), country: text(found.codpais),
       taxPersonType: text(found.codtippersona), taxRegime: text(found.codiva),
@@ -45,10 +45,10 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
       notes: '',
     };
   }
-  async function selectClient(code, user) {
+  async function selectClient(code, user, db = pool) {
     const access = normalizeUserClientAccess(user);
-    if (!await clientModel.userCanAccessClient({ targetCodclien: code, ...access })) throw error('Este cliente no está en tu cartera autorizada.', 403);
-    const found = await clientModel.getById({ codclien: code });
+    if (!await clientModel.userCanAccessClient({ targetCodclien: code, ...access, client: db })) throw error('Este cliente no está en tu cartera autorizada.', 403);
+    const found = await clientModel.getById({ codclien: code, client: db });
     if (!found || text(found.dadobaja).toUpperCase() === 'S') throw error('El cliente no está activo.', 400);
     return existingClientData(found);
   }
@@ -56,42 +56,49 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
     const q = text(query).slice(0,100);
     if (q.length < 2) return [];
     const access = normalizeUserClientAccess(user);
-    const data = await clientModel.getAll({ offset: 0, limit: 12, query: q, ...access });
+    const data = await clientModel.searchForFair({ limit: 12, query: q, ...access });
     return data.map(existingClientData);
   }
   async function searchProducts(query) {
     const q = text(query).slice(0,80);
     if (q.length < 2) return [];
+    const words = q.split(/\s+/).map(w=>w.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()).filter(Boolean).slice(0,8);
+    if (!words.length) return [];
     const { rows } = await pool.query(`
-      SELECT codprodu::text AS code, COALESCE(desprodu,'') AS description
+      SELECT BTRIM(codprodu::text) AS code, COALESCE(desprodu,'') AS description,
+             COALESCE(coleccion,'') AS collection, COALESCE(codmarca,'') AS brand
         FROM productos
-       WHERE (codprodu::text ILIKE $1 OR desprodu ILIKE $1)
+       WHERE NOT EXISTS (SELECT 1 FROM unnest($1::text[]) AS w(term) WHERE strpos(
+          translate(lower(concat_ws(' ',codprodu::text,desprodu,coleccion,codmarca,
+            CASE LEFT(UPPER(BTRIM(codprodu::text)),3)
+              WHEN 'ARE' THEN 'Arena' WHEN 'BAS' THEN 'Bassari' WHEN 'FLA' THEN 'Flamenco'
+              WHEN 'HAR' THEN 'Harbour' WHEN 'CJM' THEN 'CJM' ELSE '' END)),
+            'áàäâãåéèëêíìïîóòöôõúùüûñç','aaaaaaeeeeiiiiooooouuuunc'), w.term)=0)
          AND COALESCE(UPPER(TRIM(obsoleto::text)), '') <> 'S'
        ORDER BY CASE WHEN UPPER(TRIM(codprodu::text)) = UPPER($2) THEN 0 ELSE 1 END, codprodu
-       LIMIT 15`, [`%${q}%`,q]);
+       LIMIT 15`, [words,q]);
     return rows;
   }
   async function inventory(lines, db = pool) {
     const codes = [...new Set(lines.map(l => l.code))];
     if (!codes.length) return [];
-    const [rows, reservations, pendingFair, products] = await Promise.all([
-      stockReader({ codes }),
-      db.query(`SELECT UPPER(TRIM(pr.codprodu::text)) AS code, COALESCE(SUM(pr.stockreservado),0)::numeric AS amount
+    const queries = [
+      () => stockReader({ codes, client: db, includePurchaseInfo: false }),
+      () => db.query(`SELECT UPPER(TRIM(pr.codprodu::text)) AS code, COALESCE(SUM(pr.stockreservado),0)::numeric AS amount
         FROM productoreservados pr JOIN reservas r ON r.idreserva=pr.idreserva
         WHERE r.fechavencimientoreserva >= CURRENT_DATE
           AND (pr.lotereservado IS NULL OR TRIM(pr.lotereservado::text)='')
           AND UPPER(TRIM(pr.codprodu::text))=ANY($1::text[])
         GROUP BY UPPER(TRIM(pr.codprodu::text))`, [codes]),
-      db.query(`SELECT UPPER(TRIM(l->>'code')) AS code, COALESCE(SUM((l->>'quantity')::numeric),0) AS amount
-        FROM ferias_solicitudes f CROSS JOIN LATERAL jsonb_array_elements(f.lineas) l
-        WHERE f.tipo='PEDIDO' AND f.estado NOT IN ('DESCARTADA','REGISTRADA_ERP')
-          AND UPPER(TRIM(l->>'code')) = ANY($1::text[])
-        GROUP BY UPPER(TRIM(l->>'code'))`, [codes]),
-      db.query(`SELECT UPPER(TRIM(codprodu::text)) AS code, COALESCE(desprodu,'') AS description,
+      () => db.query(`SELECT UPPER(TRIM(codprodu::text)) AS code, COALESCE(desprodu,'') AS description,
         COALESCE(UPPER(TRIM(obsoleto::text)),'') AS obsolete
         FROM productos WHERE UPPER(TRIM(codprodu::text))=ANY($1::text[])`, [codes]),
-    ]);
-    return summarizeFairInventory(codes,rows,reservations.rows,pendingFair.rows,products.rows);
+    ];
+    const results = [];
+    if (db === pool) results.push(...await Promise.all(queries.map(run => run())));
+    else for (const run of queries) results.push(await run());
+    const [rows, reservations, products] = results;
+    return summarizeFairInventory(codes,rows,reservations.rows,[],products.rows);
 
   }
   async function checkAvailability(input) {
@@ -111,16 +118,16 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
     const data = normalizeFairSubmission(input);
     const userId = normalizeUser(user);
     if (!userId) throw error('La sesión no identifica al comercial.', 401);
-    const db = await pool.connect();
-    try {
-      await db.query('BEGIN');
+    return withTransaction(pool, async db => {
       // Lock idempotency even before the row exists to serialize same key submissions.
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [data.requestKey]);
       const existing = await db.query('SELECT id, estado, usuario_id FROM ferias_solicitudes WHERE request_key=$1', [data.requestKey]);
       if (existing.rows.length) {
         if (existing.rows[0].usuario_id !== userId) throw error('Solicitud existente de otro usuario.', 403);
-        await db.query('COMMIT'); return { id: existing.rows[0].id, status: existing.rows[0].estado, existing: true };
+        return { id: existing.rows[0].id, status: existing.rows[0].estado, existing: true };
       }
+      // Serializa el recuento por usuario incluso con claves de petición diferentes.
+      await db.query('SELECT pg_advisory_xact_lock(62103, hashtext($1))', [userId]);
       // Limita envíos repetitivos aunque el usuario cambie la clave de petición.
       const counts=await db.query(`SELECT COUNT(*) FILTER (WHERE created_at > now()-interval '1 minute')::int AS recent,
         COUNT(*) FILTER (WHERE created_at > now()-interval '1 day')::int AS daily
@@ -128,7 +135,13 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
       if(Number(counts.rows[0]?.recent)>4 || Number(counts.rows[0]?.daily)>=60)
         throw error('Demasiadas solicitudes de feria. Contacta con Administración antes de continuar.',429);
       let client = data.client;
-      if (data.clientKind === 'EXISTENTE') client = await selectClient(data.client.code, user);
+      if (data.clientKind === 'EXISTENTE') {
+        client = await selectClient(data.client.code, user, db);
+        for (const key of ['contact','email','phone','mobile']) {
+          if (Object.hasOwn(input.client || {}, key)) client[key] = data.client[key];
+        }
+      }
+      if (data.thankYou && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(client.email)) throw error('Indica un correo válido para el agradecimiento o desactívalo.');
       // El representante lo fija el servidor desde la sesión o la ficha ERP.
       const assigned = getFairRepresentative(user, client, data.clientKind);
       // Impide contactos y pedidos de clientes nuevos sin representante; no afecta a clientes existentes.
@@ -143,9 +156,11 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
       }
       let lines = [];
       if (data.type === 'PEDIDO') {
-        for (const code of [...new Set(data.lines.map(l => l.code))].sort()) await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`FERIA_STOCK:${code}`]);
-        const values = await inventory(data.lines, db);
-        lines = assertAvailability(data.lines, values);
+        const codes = [...new Set(data.lines.map(l => l.code))];
+        const { rows } = await db.query(`SELECT UPPER(TRIM(codprodu::text)) AS code, COALESCE(desprodu,'') AS description,
+          COALESCE(UPPER(TRIM(obsoleto::text)),'') AS obsolete FROM productos
+          WHERE UPPER(TRIM(codprodu::text))=ANY($1::text[])`, [codes]);
+        lines = validateFairProductLines(data.lines, rows);
       }
       const id = randomUUID();
       await db.query(`INSERT INTO ferias_solicitudes
@@ -161,10 +176,8 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
         await db.query(`INSERT INTO ferias_correos (id,solicitud_id,destino_tipo,destinatario,message_id)
          VALUES ($1,$2,$3,$4,$5)`,[randomUUID(),id,purpose,to,`<feria-${testMarker}${stable}@cjmgroup.es>`]);
       }
-      await db.query('COMMIT');
       return { id, status:'PENDIENTE_EMAIL', existing:false };
-    } catch(e) { await db.query('ROLLBACK').catch(()=>{}); throw e; }
-    finally { db.release(); }
+    });
   }
   async function dispatch(id, user) {
     // Send after commit: no email exists for a failed database transaction.
@@ -203,7 +216,7 @@ export function createFairService({ pool, mailer, stockReader = opts => StockMod
           replyTo:replyAddress, messageId:notification.message_id,
           subject:prepareFeriasMailSubject(originalSubject,testDelivery),
           html:previewNotice ? html.replace(/(<body\b[^>]*>)/i, `$1${previewNotice}`) : html,
-          attachments:[{filename:'cjm-logo.png',path:fairLogoPath,cid:FAIR_LOGO_CID,contentDisposition:'inline'}],
+
         });
         await pool.query(`UPDATE ferias_correos SET estado='ENVIADO',enviado_at=now() WHERE id=$1`,[notification.id]);
       } catch(e) {

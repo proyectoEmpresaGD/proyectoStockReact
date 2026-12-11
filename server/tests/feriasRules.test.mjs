@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeFairSubmission, assertAvailability, mailHtml, escapeHtml, summarizeFairInventory } from '../services/feriasRules.js';
+import { normalizeFairSubmission, validateFairProductLines, assertAvailability, mailHtml, escapeHtml, summarizeFairInventory } from '../services/feriasRules.js';
 const key='b6215429-fda5-4379-80ba-fc358b7136c0';
 const lead={requestKey:key,type:'CONTACTO',fair:'Paris Déco Off',clientKind:'NUEVO',privacyConfirmed:true,thankYou:true,
  client:{company:'Example SL',contact:'Ana Pérez',email:'ana@example.es'}};
@@ -13,7 +13,7 @@ test('impide contacto sin consentimiento informado',()=>{
 });
 test('un pedido puede usar un cliente existente con su código',()=>{
  const value=normalizeFairSubmission({...lead,type:'PEDIDO',clientKind:'EXISTENTE',clientCode:'00228',client:{},lines:[{code:'ARE01234',quantity:2,unit:'m'}]});
- assert.equal(value.client.code,'00228');assert.equal(value.thankYou,false);
+ assert.equal(value.client.code,'00228');assert.equal(value.thankYou,true); // correo se valida tras recuperar la ficha autorizada
 });
 test('agrega líneas duplicadas respetando unidades',()=>{
  const value=normalizeFairSubmission({...lead,type:'PEDIDO',lines:[{code:'ARE00012',quantity:2,unit:'m'},{code:'ARE00012',quantity:1.5,unit:'m'},{code:'PER001',quantity:2,unit:'ud'}]});
@@ -107,15 +107,15 @@ test('rechaza emails opcionales incorrectos y no permite inyección HTML en camp
  assert.throws(()=>normalizeFairSubmission({...lead,client:{...lead.client,billingEmail:'no-es-un-email'}}), /Correo para facturas/);
  const data=normalizeFairSubmission({...lead,client:{...lead.client,paymentTerms:'<img src=x onerror=alert(1)>'}});
  const html=mailHtml({id:'x', fair:'Feria', type:'CONTACTO', salesperson:'Comercial', client:data.client,lines:[]});
- assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<img src=x')); assert.match(html, /cid:cjm-ferias-logo@cjmw.eu/);
+ assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<img src=x')); assert.match(html, /logoCJM_group\.png/);
 });
 
-test('ambos correos llevan logotipo corporativo embebido y estructura de marca',()=>{
+test('ambos correos llevan logotipo corporativo HTTPS y estructura de marca',()=>{
  const base={id:'abc',fair:'Paris Déco Off',type:'CONTACTO',salesperson:'Comercial',client:{company:'Pruebas',contact:'Ana'},lines:[]};
  for(const internal of [true,false]){
    const html=mailHtml({...base,language:'en'},internal);
    assert.match(html,/CJM GROUP/);
-   assert.match(html,/cid:cjm-ferias-logo@cjmw.eu/);
+   assert.match(html,/logoCJM_group\.png/);
    assert.match(html,/info@cjmw.eu/);
    assert.match(html,/width="100%"/);
  }
@@ -124,5 +124,20 @@ test('ambos correos llevan logotipo corporativo embebido y estructura de marca',
 test('permite registrar visita de cliente existente aunque no realice pedido',()=>{
  const data=normalizeFairSubmission({...lead,type:'CONTACTO',clientKind:'EXISTENTE',clientCode:'00012',client:{},privacyConfirmed:false,thankYou:true});
  assert.equal(data.type,'CONTACTO');assert.equal(data.client.code,'00012');
- assert.equal(data.thankYou,false);assert.deepEqual(data.lines,[]);
+ assert.equal(data.thankYou,true);assert.deepEqual(data.lines,[]);
+});
+
+
+test('una solicitud comercial admite cualquier cantidad válida sin confirmar stock',()=>{
+ const lines=normalizeFairSubmission({...lead,type:'PEDIDO',lines:[{code:'ARE1',quantity:500,unit:'m'}]}).lines;
+ const result=validateFairProductLines(lines,[{code:'ARE1',description:'Tejido',obsolete:'N',available:0}]);
+ assert.equal(result[0].quantity,500);assert.equal(result[0].available,null);assert.equal(result[0].description,'Tejido');
+ assert.throws(()=>validateFairProductLines(lines,[]),/Referencia no disponible/);
+ assert.throws(()=>validateFairProductLines(lines,[{code:'ARE1',obsolete:'S'}]),/Referencia no disponible/);
+});
+test('las preferencias de agradecimiento se mantienen también para clientes existentes',()=>{
+ for(const thankYou of [true,false]) {
+  const d=normalizeFairSubmission({...lead,clientKind:'EXISTENTE',clientCode:'00012',client:{email:'ana@example.es',company:'No sustituir ficha',contact:'Visitante'},thankYou});
+  assert.equal(d.thankYou,thankYou);assert.equal(d.client.company,'');assert.equal(d.client.contact,'Visitante');
+ }
 });
