@@ -1,4 +1,5 @@
 import { portugueseFeedback } from './translations.portuguese.feedback.js';
+import { APP_LANGUAGE_CODES, DEFAULT_APP_LANGUAGE } from '../../shared/appLanguagePolicy.js';
 import { portuguese } from './translations.portuguese.js';
 export { portuguese };
 import { additionalEnglish } from './translations.additional.js';
@@ -9,7 +10,11 @@ import { moduleEnglish } from './translations.module-audit.js';
  * messages here; do not translate business records, product names or codes.
  */
 export const LANGUAGES = Object.freeze({ es: 'Español', en: 'English', pt: 'Português' });
-export const DEFAULT_LANGUAGE = 'es';
+export const DEFAULT_LANGUAGE = DEFAULT_APP_LANGUAGE;
+// Translation dictionaries remain available for review and explicit document languages.
+export const APP_LANGUAGES = Object.freeze(Object.fromEntries(
+  APP_LANGUAGE_CODES.map(code => [code, LANGUAGES[code]]),
+));
 
 export const english = Object.freeze({
   "El Excel incluye todas las marcas, sin aplicar los filtros de pantalla.": "The Excel file includes all brands, regardless of the screen filters.",

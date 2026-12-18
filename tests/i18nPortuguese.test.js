@@ -8,7 +8,7 @@ const tokens = s => [...s.matchAll(/\{[A-Za-z_][A-Za-z0-9_]*\}/g)].map(m=>m[0]).
 test('all existing interface keys have a nonempty Portuguese entry with identical placeholders',()=>{
  for(const k of Object.keys(english)) {assert.ok(Object.hasOwn(portuguese,k),k);assert.ok(portuguese[k].trim(),k);assert.deepEqual(tokens(portuguese[k]),tokens(k),k);}
 });
-test('Portuguese is selectable, unsupported languages fall back to Spanish and interpolation survives',()=>{
+test('Portuguese translations remain available for review, unsupported languages fall back to Spanish and interpolation survives',()=>{
  assert.equal(normalizeLanguage('pt'),'pt');assert.equal(normalizeLanguage('xx'),'es');assert.equal(normalizeLanguage('toString'),'es');
  assert.equal(translate('pt','Mi perfil'),'O meu perfil');assert.match(translate('pt','Bienvenido, {name}',{name:'Ana'}),/Ana/);assert.equal(translate('pt','ARE00042'),'ARE00042');assert.equal(translate('es','Mi perfil'),'Mi perfil');assert.equal(translate('en','Mi perfil'),'My profile');
 });

@@ -1,4 +1,5 @@
 import { validProfileImageBytes } from '../middlewares/profileImageUpload.js';
+import { isAppLanguageEnabled } from '../../shared/appLanguagePolicy.js';
 import { isTransientDatabaseError } from '../db/postgresResilience.js';
 import bcrypt from 'bcryptjs';
 import moment from 'moment-timezone';
@@ -685,7 +686,7 @@ export class AuthController {
         if (codrepres !== undefined) dataToUpdate.codrepres = normalizeCodrepres(codrepres);
         if (route_access !== undefined && isAdmin) dataToUpdate.route_access = route_access;
         if (idioma !== undefined) {
-            if (!['es', 'en', 'pt'].includes(idioma)) {
+            if (!isAppLanguageEnabled(idioma)) {
                 return res.status(400).json({ message: 'Idioma no válido' });
             }
             dataToUpdate.idioma = idioma;

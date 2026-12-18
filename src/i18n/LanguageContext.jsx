@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuthContext } from '../Auth/AuthContext.jsx';
-import { DEFAULT_LANGUAGE, LANGUAGES, normalizeLanguage, translate, translatePortugueseLabel } from './translations.js';
+import { DEFAULT_LANGUAGE, APP_LANGUAGES, translate, translatePortugueseLabel } from './translations.js';
+import { normalizeAppLanguage, resolveAppLanguage } from '../../shared/appLanguagePolicy.js';
 
 const LanguageContext = createContext(null);
 const storageKey = (id) => `stockplus.language.${String(id)}`;
@@ -12,8 +13,8 @@ export function LanguageProvider({ children }) {
   const [selection, setSelection] = useState({ account: null, language: DEFAULT_LANGUAGE });
   // Guest choice is independent of every authenticated account and never persisted.
   const [guestLanguage, setGuestLanguage] = useState(DEFAULT_LANGUAGE);
-  const language = userId == null ? guestLanguage : selection.account === String(userId)
-    ? selection.language : DEFAULT_LANGUAGE;
+  const language = normalizeAppLanguage(userId == null ? guestLanguage : selection.account === String(userId)
+    ? selection.language : DEFAULT_LANGUAGE);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -22,15 +23,15 @@ export function LanguageProvider({ children }) {
   useEffect(() => {
     if (userId == null) return;
     let cached = DEFAULT_LANGUAGE;
-    try { cached = normalizeLanguage(localStorage.getItem(storageKey(userId))); } catch { /* disabled storage */ }
+    try { cached = localStorage.getItem(storageKey(userId)); } catch { /* disabled storage */ }
     // A persisted server preference takes precedence over this device's cache.
-    const next = typeof user.idioma === 'string' && Object.hasOwn(LANGUAGES, user.idioma) ? user.idioma : cached;
+    const next = resolveAppLanguage(user.idioma, cached);
     document.documentElement.lang = next;
     setSelection({ account: String(userId), language: next });
   }, [userId, user?.idioma]);
 
   const setLanguage = useCallback((requested) => {
-    const next = normalizeLanguage(requested);
+    const next = normalizeAppLanguage(requested);
     if (userId == null) {
       document.documentElement.lang = next;
       setGuestLanguage(next);
@@ -42,7 +43,7 @@ export function LanguageProvider({ children }) {
   }, [userId]);
 
   const t = useCallback((text, values) => translate(language, text, values), [language]);
-  const value = useMemo(() => ({ language, setLanguage, t, languages: LANGUAGES }), [language, setLanguage, t]);
+  const value = useMemo(() => ({ language, setLanguage, t, languages: APP_LANGUAGES }), [language, setLanguage, t]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 

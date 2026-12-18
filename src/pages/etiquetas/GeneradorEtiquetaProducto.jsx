@@ -1,5 +1,6 @@
+import { useCollectionLabels } from '../../hooks/useCollectionLabels';
 import { usePortugueseLabel as useUiPortuguese } from "../../i18n/LanguageContext.jsx";
-import { usePortugueseLabel } from '../../i18n/LanguageContext.jsx';
+import { useLanguage, usePortugueseLabel } from '../../i18n/LanguageContext.jsx';
 import LocalizedElement from '../../i18n/LocalizedElement.jsx';
 import TranslatedText from '../../i18n/TranslatedText.jsx';
 // src/pages/etiquetas/GeneradorEtiquetaProducto.jsx
@@ -54,30 +55,25 @@ export default function GeneradorEtiquetaProducto() {
 
     const printRef = useRef(null);
 
-    const {
-        searchTerm = '',
-        suggestions = [],
-        selectedProducts = [],
-        loading = false,
-        loadingSuggestions = false,
-        error = '',
-
-        fetchSuggestions,
-        selectProduct,
-        searchProduct,
-        clearSuggestions,
-        clearProduct,
-    } = useProductLabel({
-        token,
-    });
+    const [byCollection, setByCollection] = React.useState(false);
+    const pt = useLanguage().language.startsWith('pt');
+    const product = useProductLabel({ token });
+    const collection = useCollectionLabels(token, byCollection, pt);
+    const { suggestions, loadingSuggestions, fetchSuggestions, selectProduct,
+        searchProduct, clearSuggestions, clearProduct } = product;
+    const searchTerm = byCollection ? collection.query : product.searchTerm;
+    const selectedProducts = byCollection ? collection.products : product.selectedProducts;
+    const { loading, error } = byCollection ? collection : product;
 
     const productPages =
         groupProductsByTwo(selectedProducts);
 
     const handleSubmit = async (event) => {
         event.preventDefault();
+        setPdfError('');
 
-        await searchProduct();
+        if (byCollection) await collection.search();
+        else await searchProduct();
     };
 
     const handlePrint = () => {
@@ -88,6 +84,8 @@ export default function GeneradorEtiquetaProducto() {
         window.print();
     };
 
+    const [pdfError, setPdfError] = React.useState('');
+    const [saving, setSaving] = React.useState(false);
     const handlePdf = async () => {
         if (
             !printRef.current ||
@@ -133,13 +131,21 @@ export default function GeneradorEtiquetaProducto() {
             },
         };
 
-        await html2pdf()
-            .set(options)
-            .from(printRef.current)
-            .save();
+        setPdfError('');
+        setSaving(true);
+        try {
+            await html2pdf().set(options).from(printRef.current).save();
+        } catch {
+            setPdfError(pt ? 'Erro ao criar o PDF. Tente imprimir e guardar como PDF.'
+                : 'No se pudo generar el PDF. Prueba con Imprimir y Guardar como PDF.');
+        } finally {
+            setSaving(false);
+        }
     };
 
     const handleClear = () => {
+        setPdfError('');
+        collection.change('');
         clearProduct();
         clearSuggestions();
     };
@@ -307,23 +313,44 @@ export default function GeneradorEtiquetaProducto() {
                     </h1>
 
                     <p className="mt-2 text-sm text-slate-600">
-                        <TranslatedText>Busca por código o nombre de producto.
-                        Si buscas por nombre se generará una
-                        etiqueta para cada referencia encontrada.</TranslatedText>
+                        {pt ? 'Pesquise por código, nome ou coleção para gerar uma etiqueta por referência.'
+                            : 'Busca por código, nombre o colección para generar una etiqueta por referencia.'}
                     </p>
                 </div>
 
                 <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
                     <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <h2 className="mb-3 text-sm font-bold uppercase text-slate-700">
-                            <TranslatedText>Buscar producto</TranslatedText>
-                        </h2>
+                        <div className="mb-3 flex flex-wrap gap-2">
+                            {[false, true].map(mode => (
+                                <button key={String(mode)} type="button" aria-pressed={byCollection === mode}
+                                    className={byCollection === mode ? primaryButtonClassName : secondaryButtonClassName}
+                                    onClick={() => {
+                                        if (byCollection === mode) return;
+                                        handleClear();
+                                        setByCollection(mode);
+                                    }}>
+                                    {mode ? (pt ? 'Coleção' : 'Colección') : (pt ? 'Produto' : 'Producto')}
+                                </button>
+                            ))}
+                        </div>
 
                         <form
                             onSubmit={handleSubmit}
                             className="flex flex-col gap-3 sm:flex-row"
                         >
                             <div className="relative flex-1">
+                                {byCollection ? (
+                                    <>
+                                        <input type="text" list="product-label-collections"
+                                            aria-label={pt ? 'Coleção' : 'Colección'}
+                                            placeholder={pt ? 'Nome da coleção, por exemplo ALPHONSE' : 'Nombre de colección, por ejemplo ALPHONSE'}
+                                            value={searchTerm} autoComplete="off" className={inputClassName}
+                                            onChange={event => collection.change(event.target.value)} />
+                                        <datalist id="product-label-collections">
+                                            {collection.names.map(name => <option key={name} value={name.trim()} />)}
+                                        </datalist>
+                                    </>
+                                ) : (
                                 <LocalizedElement><input
                                     type="text"
                                     value={searchTerm}
@@ -336,14 +363,15 @@ export default function GeneradorEtiquetaProducto() {
                                     autoComplete="off"
                                     className={inputClassName}
                                 /></LocalizedElement>
+                                )}
 
-                                {loadingSuggestions && (
+                                {!byCollection && loadingSuggestions && (
                                     <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500">
                                         <TranslatedText>Buscando...</TranslatedText>
                                     </div>
                                 )}
 
-                                {suggestions.length > 0 && (
+                                {!byCollection && suggestions.length > 0 && (
                                     <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
                                         {suggestions.map(
                                             (
@@ -424,7 +452,7 @@ export default function GeneradorEtiquetaProducto() {
                             >
                                 {loading
                                     ? ptLabel("Buscando...")
-                                    : ptLabel("Buscar")}
+                                    : byCollection ? (pt ? "Carregar coleção" : "Cargar colección") : ptLabel("Buscar")}
                             </button>
                         </form>
 
@@ -568,7 +596,7 @@ export default function GeneradorEtiquetaProducto() {
                                 type="button"
                                 onClick={handlePdf}
                                 disabled={
-                                    selectedProducts.length === 0
+                                    saving || selectedProducts.length === 0
                                 }
                                 className={
                                     primaryButtonClassName
@@ -587,6 +615,7 @@ export default function GeneradorEtiquetaProducto() {
                                 }
                             >{"" + ptLabel("Limpiar") + " "}</button>
                         </div>
+                        {pdfError && <p role="alert" className="mt-3 text-sm text-red-700">{pdfError}</p>}
                     </aside>
                 </div>
             </section>

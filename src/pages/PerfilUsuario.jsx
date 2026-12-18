@@ -1,7 +1,6 @@
 import { translatePortugueseCurrent as ptNotify } from "../i18n/translations.js";
 import { usePortugueseLabel as useUiPortuguese } from "../i18n/LanguageContext.jsx";
 import { usePortugueseLabel } from '../i18n/LanguageContext.jsx';
-import TranslatedText from '../i18n/TranslatedText.jsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { AtSign, Globe2, LogOut, Mail, MonitorCog, Moon, Pencil, ShieldCheck, Sun, UserRound, X } from 'lucide-react';
@@ -30,7 +29,7 @@ export default function PerfilUsuario() {
     const uiPt = useUiPortuguese();
     const ptLabel = usePortugueseLabel();
     const { token, logout } = useAuthContext();
-    const { language, setLanguage, t } = useLanguage();
+    const { language, setLanguage, t, languages } = useLanguage();
     const { theme, setTheme } = useThemePreference();
     const profileLock = useRef(false);
     const languageLock = useRef(false);
@@ -106,7 +105,7 @@ export default function PerfilUsuario() {
 
     const saveLanguage = async (event) => {
         const next = event.target.value;
-        if (!profile?.id || languageLock.current || next === language) return;
+        if (!profile?.id || languageLock.current || next === language || !Object.hasOwn(languages, next)) return;
         languageLock.current = true;
         setSavingLanguage(true);
         try {
@@ -209,9 +208,7 @@ export default function PerfilUsuario() {
                             <label htmlFor="profile-app-language" className="mt-5 block text-sm font-semibold app-text">{t('Idioma')}</label>
                             <select id="profile-app-language" className="cjm-input mt-2 min-h-12 w-full rounded-xl px-4 py-2.5 sm:max-w-xs"
                                 value={language} disabled={savingLanguage} onChange={saveLanguage} aria-busy={savingLanguage}>
-                                <option value="es"><TranslatedText>Español</TranslatedText></option>
-                                <option value="en">English</option>
-                                <option value="pt">Português</option>
+                                {Object.entries(languages).map(([code, label]) => <option key={code} value={code}>{code === 'es' ? t(label) : label}</option>)}
                             </select>
                             {savingLanguage && <p className="cjm-muted mt-2 text-sm" role="status">{t('Guardando idioma…')}</p>}
                         </div>
